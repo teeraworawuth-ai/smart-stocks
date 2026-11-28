@@ -3180,13 +3180,17 @@
                               const totalValue = (Number(item.initialStock) || 0) * (Number(item.initialStockPrice) || 0);
                               const createdAtDate = item.createdAt ? new Date(item.createdAt) : new Date();
                               const daysSinceCreation = Math.floor((new Date() - createdAtDate) / (1000 * 60 * 60 * 24));
-                              const isEditable = daysSinceCreation <= 15;
+                              const isEditable = auth.role === 'owner' || daysSinceCreation <= 15 || dailyHistory.length === 0;
 
                               return (
                                 <div key={item.id} className={`pt-2 first:pt-0 flex flex-col sm:flex-row sm:items-center justify-between text-xs gap-1 ${!isEditable ? 'opacity-70' : ''}`}>
                                   <div className="font-bold text-gray-800 text-sm flex items-center">
                                     {getItemName(item)} {item.vendor ? <span className="text-[10px] text-blue-600 font-medium ml-1">({item.vendor})</span> : ''}
-                                    {!isEditable && <span className="ml-2 text-[9px] bg-gray-200 text-gray-500 px-1.5 py-0.5 rounded shadow-inner">🔒 เกิน 15 วัน</span>}
+                                    {!isEditable ? (
+                                      <span className="ml-2 text-[9px] bg-gray-200 text-gray-500 px-1.5 py-0.5 rounded shadow-inner">🔒 เกิน 15 วัน</span>
+                                    ) : (auth.role === 'owner' && daysSinceCreation > 15) ? (
+                                      <span className="ml-2 text-[9px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded" title="ปลดล็อกสิทธิ์เจ้าของร้านให้แก้ไขยอดยกมาได้">🔓 สิทธิ์เจ้าของร้าน</span>
+                                    ) : null}
                                   </div>
                                   <div className="flex flex-wrap items-center gap-3 bg-gray-50 p-1.5 rounded border border-gray-200">
                                     <div className="flex items-center gap-1"><span>ปริมาณ:</span><input type="number" disabled={!isEditable} value={item.initialStock === '' ? '' : item.initialStock} onChange={(e) => { const val = e.target.value === '' ? '' : Number(e.target.value); const nextInv = inventory.map(i => i.id === item.id ? {...i, initialStock: val} : i); const recalc = recalculateTimeline(nextInv, dailyHistory, receipts, dailySalesRecords, { forceInitialFromSettings: true, editedInitialItemId: item.id }); setInventory(recalc.inventory); setDailyHistory(recalc.dailyHistory); }} className="w-16 p-1 border border-blue-300 rounded text-center font-bold text-sm text-blue-700 focus:border-blue-600 outline-none bg-white disabled:bg-gray-100 disabled:border-gray-200" placeholder="0" /><span className="font-bold text-blue-700">{item.initialStockType === 'base' ? item.unit : (item.purchaseUnit || item.unit)}</span></div>
