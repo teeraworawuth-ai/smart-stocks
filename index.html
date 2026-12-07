@@ -196,11 +196,14 @@
       taken.forEach(code => { if (typeof code === 'string' && code.startsWith(p)) { const n = parseInt(code.slice(p.length), 10); if (!isNaN(n) && n > max) max = n; } });
       const code = p + String(max + 1).padStart(3, '0'); taken.add(code); return code;
     };
-    // Price per stock unit that the catalog says should be used (market / custom / confirmed bill)
+    // Price per stock unit that the catalog says should be used (market / custom / confirmed bill / stock)
     const catalogPrice = (c) => {
       if (!c) return null;
-      if (c.priceMode === 'custom' || c.priceMode === 'bill') return c.customPrice != null ? Number(c.customPrice) : (c.billPrice != null ? Number(c.billPrice) : null);
-      return c.marketPrice != null ? Number(c.marketPrice) : null;
+      if (c.priceMode === 'custom' || c.priceMode === 'bill' || c.priceMode === 'avg30') {
+        return c.customPrice != null ? Number(c.customPrice) : (c.billPrice != null ? Number(c.billPrice) : (c.stockPrice != null ? Number(c.stockPrice) : null));
+      }
+      if (c.marketPrice != null) return Number(c.marketPrice);
+      return c.stockPrice != null ? Number(c.stockPrice) : (c.customPrice != null ? Number(c.customPrice) : null);
     };
     const costUnitOf = (stockUnit) => stockUnit === 'กก.' ? { costUnit: 'g', factor: 1000 } : stockUnit === 'ลิตร' ? { costUnit: 'ml', factor: 1000 } : { costUnit: stockUnit, factor: 1 };
     const pushCatalog = (id, fields) => {
@@ -1365,10 +1368,30 @@
         const d = itemModal.data; if (!d.name || !d.unit) return alert('กรอกชื่อและหน่วยให้ครบถ้วน');
         if (selectedBranch === CATALOG_BRANCH && !d.costTag) return alert('กรุณาเลือกประเภท: "ใช้ในสูตรอาหาร" หรือ "อื่นๆ"');
         const takenCodes = new Set([...inventory.map(i => i.code), ...Object.values(catalog).map(c => c.code)].filter(Boolean));
-        const linkToCatalog = (item) => { const cid = 'STK_' + Date.now(); const cu = costUnitOf(item.unit); const conv = Number(item.conversionRate) || 1; const t0 = Date.now(); pushCatalog(cid, { name: item.name, category: item.category || 'อื่นๆ', code: item.code, tag: 'recipe', stockUnit: item.unit, costUnit: cu.costUnit, factor: cu.factor, priceMode: 'market', marketPrice: round2((Number(item.lastPrice) || 0) / conv), customPrice: null, createdBy: 'stock', createdAt: t0, nameUpdatedAt: t0, nameUpdatedBy: 'stock', priceUpdatedAt: t0, priceUpdatedBy: 'stock' }); return { catalogId: cid, nameSyncedAt: t0, priceSyncedAt: t0, priceSource: 'market' }; };
+        const linkToCatalog = (item) => { const cid = 'STK_' + Date.now(); const cu = costUnitOf(item.unit); const conv = Number(item.conversionRate) || 1; const unitP = round2((Number(item.lastPrice) || 0) / conv); const t0 = Date.now(); pushCatalog(cid, { name: item.name, category: item.category || 'อื่นๆ', code: item.code, tag: 'recipe', stockUnit: item.unit, costUnit: cu.costUnit, factor: cu.factor, priceMode: 'custom', marketPrice: null, stockPrice: unitP, customPrice: unitP, createdBy: 'stock', createdAt: t0, nameUpdatedAt: t0, nameUpdatedBy: 'stock', priceUpdatedAt: t0, priceUpdatedBy: 'stock' }); return { catalogId: cid, nameSyncedAt: t0, priceSyncedAt: t0, priceSource: 'custom' }; };
         let finalCategory = d.category ? String(d.category).trim() : ''; if (finalCategory && !categoryOrder.includes(finalCategory)) setCategoryOrder(prev => [...prev, finalCategory]);
         let finalVendor = d.vendor ? String(d.vendor).trim() : ''; if (finalVendor && !vendors.includes(finalVendor)) setVendors(prev => [...prev, finalVendor]);
+        const checkUnitPriceSanity = (name, cat, unit, pricePerPurchase, conv, prevUnitPrice) => {
+          const uPrice = round2((Number(pricePerPurchase) || 0) / (Number(conv) || 1));
+          if (uPrice <= 0) return true;
+          const isKg = String(unit || '').includes('กก');
+          const isProtein = String(cat || '').includes('เนื้อสัตว์') || String(cat || '').includes('อาหารทะเล');
+          if (isKg && isProtein && uPrice < 20) {
+            return window.confirm(`⚠️ ราคาต่อหน่วยดูต่ำผิดปกติ!\n"${name}" = ${uPrice} บ./${unit} (ราคาซื้อ ${pricePerPurchase} ÷ ตัวคูณ ${conv})\nอาจกรอกอัตราแปลงหน่วยผิด (เช่น แพ็ก/กก.) ต้องการบันทึกต่อหรือไม่?`);
+          }
+          if (String(unit || '').includes('แผง') && uPrice < 30) {
+            return window.confirm(`⚠️ ราคาต่อแผงดูต่ำผิดปกติ!\n"${name}" = ${uPrice} บ./${unit} (อาจกรอกราคาต่อ 1 ฟองแทนราคาต่อแผง)\nต้องการบันทึกต่อหรือไม่?`);
+          }
+          if (prevUnitPrice > 0) {
+            const pct = Math.abs(uPrice - prevUnitPrice) / prevUnitPrice * 100;
+            if (pct > 50) {
+              return window.confirm(`⚠️ ราคาต่อหน่วยเปลี่ยนมากกว่า ±50%!\n"${name}": ${prevUnitPrice} → ${uPrice} บ./${unit} (${uPrice > prevUnitPrice ? '+' : '-'}${pct.toFixed(1)}%)\nกรุณาตรวจราคาและตัวคูณหน่วยก่อนยืนยันบันทึก`);
+            }
+          }
+          return true;
+        };
         if (itemModal.mode === 'add') {
+          if (!checkUnitPriceSanity(d.name, finalCategory, d.unit, d.lastPrice, d.conversionRate || 1, 0)) return;
           const newId = inventory.length > 0 ? Math.max(...inventory.map(i => i.id)) + 1 : 1;
           let newMat = { ...d, id: newId, code: nextItemCode(finalCategory, takenCodes), category: finalCategory, purchaseUnit: d.purchaseUnit || d.unit, conversionRate: Number(d.conversionRate) || 1, initialStock: d.initialStock === '' ? 0 : Number(d.initialStock), initialStockPrice: d.initialStockPrice === '' ? 0 : Number(d.initialStockPrice), currentStock: d.initialStockType === 'purchase' ? (Number(d.initialStock) * (Number(d.conversionRate) || 1)) : (Number(d.initialStock) || 0), lastPrice: d.lastPrice === '' ? 0 : Number(d.lastPrice), vendor: finalVendor, createdAt: Date.now() };
           if (selectedBranch === CATALOG_BRANCH && d.costTag === 'recipe') newMat = { ...newMat, ...linkToCatalog(newMat) };
@@ -1379,6 +1402,11 @@
           const prev = inventory.find(i => i.id === d.id) || {}; let extra = { costTag: d.costTag || prev.costTag };
           const newLastPrice = d.lastPrice === '' ? 0 : Number(d.lastPrice);
           const newConv = Number(d.conversionRate) || 1;
+          const prevUnitP = round2((Number(prev.lastPrice) || 0) / (Number(prev.conversionRate) || 1));
+          const newUnitP = round2(newLastPrice / newConv);
+          if (newLastPrice !== Number(prev.lastPrice) || newConv !== (Number(prev.conversionRate) || 1)) {
+            if (!checkUnitPriceSanity(d.name, finalCategory, d.unit, newLastPrice, newConv, prevUnitP)) return;
+          }
           if (selectedBranch === CATALOG_BRANCH) {
             const t1 = Date.now();
             if (prev.catalogId) {
@@ -1387,10 +1415,14 @@
               if (finalCategory !== prev.category) f.category = finalCategory;
               if (d.costTag && d.costTag !== prev.costTag) f.tag = d.costTag;
               if (newLastPrice !== Number(prev.lastPrice) || newConv !== (Number(prev.conversionRate) || 1)) {
-                f.marketPrice = round2(newLastPrice / newConv);
+                // Keep marketPrice untouched (benchmark is owned by FoodSaensuk market_benchmarks.json)
+                f.stockPrice = newUnitP;
+                f.customPrice = newUnitP;
+                f.priceMode = 'custom';
                 f.priceUpdatedAt = t1;
                 f.priceUpdatedBy = 'stock';
                 extra.priceSyncedAt = t1;
+                extra.priceSource = 'custom';
               }
               if (Object.keys(f).length) pushCatalog(prev.catalogId, f);
             } else if (d.costTag === 'recipe') {
