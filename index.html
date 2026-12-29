@@ -225,6 +225,7 @@
       const [selectedBranch, setSelectedBranch] = useState('branch1');
 
       const isMgmtRole = (role) => role === 'owner' || role === 'manager' || role === 'deputy';
+      const isSeniorMgmtRole = (role) => role === 'owner' || role === 'manager';
       const ROLE_META = {
         owner:   { label: 'แอดมิน',       icon: '👑', badge: 'bg-purple-100 text-purple-800 border-purple-300' },
         manager: { label: 'ผู้จัดการ',     icon: '👔', badge: 'bg-blue-100 text-blue-800 border-blue-300' },
@@ -304,6 +305,7 @@
         }, 1200);
       };
       const exportActivityLogsCSV = (rows) => {
+        if (!isSeniorMgmtRole(auth.role)) return alert('เฉพาะแอดมินหรือผู้จัดการเท่านั้นที่สามารถส่งออก Log ได้');
         const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
         const header = ['วันเวลา', 'บทบาท', 'ผู้ใช้งาน', 'หมวดกิจกรรม', 'การกระทำ', 'รายละเอียด'];
         const lines = [header.map(csvEsc).join(',')].concat(
@@ -1191,26 +1193,26 @@
         const branchLabel = branches.find(b => b.id === selectedBranch)?.name || selectedBranch;
         if (loginPin === '6758') {
           const nextAuth = { loggedIn: true, role: 'owner', name: 'แอดมิน' };
-          setAuth(nextAuth); setActiveTab('dashboard');
+          setAuth(nextAuth); setActiveTab('dashboard'); setHistoryMode('daily');
           addActivityLog('auth', 'เข้าสู่ระบบ', `สาขา: ${branchLabel}`, nextAuth);
         } else if (loginPin === '5647') {
           const nextAuth = { loggedIn: true, role: 'manager', name: 'ผู้จัดการ' };
-          setAuth(nextAuth); setActiveTab('dashboard');
+          setAuth(nextAuth); setActiveTab('dashboard'); setHistoryMode('daily');
           addActivityLog('auth', 'เข้าสู่ระบบ', `สาขา: ${branchLabel}`, nextAuth);
         } else if (loginPin === '1245') {
           const nextAuth = { loggedIn: true, role: 'deputy', name: 'รองผู้จัดการ' };
-          setAuth(nextAuth); setActiveTab('dashboard');
+          setAuth(nextAuth); setActiveTab('dashboard'); setHistoryMode('daily');
           addActivityLog('auth', 'เข้าสู่ระบบ', `สาขา: ${branchLabel}`, nextAuth);
         } else if (loginPin === '1234') {
           const nextAuth = { loggedIn: true, role: 'staff', name: 'พนักงาน' };
-          setAuth(nextAuth); setActiveTab('dailyCount');
+          setAuth(nextAuth); setActiveTab('dailyCount'); setHistoryMode('daily');
           addActivityLog('auth', 'เข้าสู่ระบบ', `สาขา: ${branchLabel}`, nextAuth);
         } else { alert('รหัสผ่านไม่ถูกต้อง'); }
       };
       const handleLogout = () => {
         const branchLabel = branches.find(b => b.id === selectedBranch)?.name || selectedBranch;
         addActivityLog('auth', 'ออกจากระบบ', `สาขา: ${branchLabel}`);
-        setAuth({ loggedIn: false, role: '', name: '' }); setLoginPin('');
+        setAuth({ loggedIn: false, role: '', name: '' }); setLoginPin(''); setHistoryMode('daily');
       };
 
       const handleAddCategoryInline = () => {
@@ -2148,6 +2150,7 @@
       };
 
       const handleAddOverheadMonth = () => {
+        if (!isSeniorMgmtRole(auth.role)) return alert('เฉพาะแอดมินหรือผู้จัดการเท่านั้นที่สามารถจัดการค่าใช้จ่ายรายเดือนได้');
         const nextMonth = window.prompt("ระบุเดือนใหม่ (YYYY-MM) เช่น 2026-06", getTodayFormatted().substring(0, 7));
         if(!nextMonth) return; if(monthlyOverheads[nextMonth]) return alert('เดือนนี้มีประวัติอยู่แล้ว');
         const existingMonths = Object.keys(monthlyOverheads).sort(); let newItems = [];
@@ -2158,6 +2161,7 @@
       };
 
       const handleAddOverheadItem = (monthKey) => {
+        if (!isSeniorMgmtRole(auth.role)) return alert('เฉพาะแอดมินหรือผู้จัดการเท่านั้นที่สามารถจัดการค่าใช้จ่ายรายเดือนได้');
         const name = window.prompt("ชื่อค่าใช้จ่าย (เช่น ค่าเช่า, เงินเดือน):"); if (!name) return;
         const est = window.prompt("ยอดประมาณการ (บาท):"); if (!est) return;
         const newItem = { id: `oh-${Date.now()}`, name, estimate: Number(est), actual: '' };
@@ -2166,6 +2170,7 @@
       };
 
       const handleUpdateOverheadItem = (monthKey, id, field, value) => {
+        if (!isSeniorMgmtRole(auth.role)) return;
         const target = getOverheadList(monthKey).find(it => it.id === id);
         const newVal = ['estimate','actual'].includes(field) ? (value === '' ? '' : Number(value)) : value;
         setMonthlyOverheads({ ...monthlyOverheads, [monthKey]: getOverheadList(monthKey).map(item => item.id === id ? { ...item, [field]: newVal } : item) });
@@ -2176,6 +2181,7 @@
         }
       };
       const handleDeleteOverheadItem = (monthKey, id) => {
+        if (!isSeniorMgmtRole(auth.role)) return alert('เฉพาะแอดมินหรือผู้จัดการเท่านั้นที่สามารถจัดการค่าใช้จ่ายรายเดือนได้');
         const target = getOverheadList(monthKey).find(it => it.id === id);
         if(!window.confirm('ยืนยันลบรายการนี้?')) return;
         setMonthlyOverheads({ ...monthlyOverheads, [monthKey]: getOverheadList(monthKey).filter(item => item.id !== id) });
@@ -2237,7 +2243,12 @@
         alert('ปลดล็อกยอดขายเรียบร้อย สามารถระบุยอดขายใหม่ได้ในหน้าภาพรวม');
       };
 
-      const triggerPrint = (data) => setPrintData(data);
+      const triggerPrint = (data) => {
+        if (!isSeniorMgmtRole(auth.role) && ['monthly_summary', 'dashboard_history', 'activity_logs'].includes(data?.type)) {
+          return alert('เฉพาะแอดมินหรือผู้จัดการเท่านั้นที่สามารถพิมพ์รายงานนี้ได้');
+        }
+        setPrintData(data);
+      };
       const toggleHistoryRow = (date) => setExpandedHistoryDate(expandedHistoryDate === date ? null : date);
 
       // ===== DAILY SALES RECORD HELPERS (รองรับบันทึกหลายรอบในวันเดียว บวกทบอัตโนมัติ) =====
@@ -2585,6 +2596,7 @@
 
       // บันทึกยอดฝากเงิน
       const saveDeposit = () => {
+        if (!isSeniorMgmtRole(auth.role)) return alert('เฉพาะแอดมินหรือผู้จัดการเท่านั้นที่สามารถจัดการรายการฝากเงินได้');
         if (!cashMgmtDepositAmt || Number(cashMgmtDepositAmt) <= 0) return alert('กรุณาระบุยอดฝากเงิน');
         const formattedDepDate = formatDDMMYYYY(parseDDMMYYYY(cashMgmtDepositDate || new Date()));
         const dep = { id: `dep-${Date.now()}`, date: formattedDepDate, amount: Number(cashMgmtDepositAmt), note: cashMgmtDepositNote.trim() };
@@ -2598,6 +2610,7 @@
         alert(`บันทึกฝากเงิน ${formatMoney(dep.amount)} บาท เรียบร้อย`);
       };
       const deleteDeposit = (id) => {
+        if (!isSeniorMgmtRole(auth.role)) return alert('เฉพาะแอดมินหรือผู้จัดการเท่านั้นที่สามารถจัดการรายการฝากเงินได้');
         const target = cashDeposits.find(d => d.id === id);
         if (!window.confirm('ยืนยันลบรายการฝากเงินนี้?')) return;
         setCashDeposits(prev => prev.filter(d => d.id !== id));
@@ -2702,12 +2715,12 @@
                 <div className="text-black">
                   <h1 className="text-center font-bold text-lg mb-1">รายงานประวัติเช็คสต๊อกรายวัน</h1>
                   <p className="text-center text-[10px] mb-4 text-gray-600">วันที่พิมพ์: {formatDDMMYYYY(new Date())} | สาขา: {branches.find(b=>b.id===selectedBranch)?.name}</p>
-                  <table className="w-full text-[10px]"><thead className="bg-gray-200"><tr><th className="p-2 text-left border border-gray-300">วันที่/รอบ</th><th className="p-2 text-right border border-gray-300">ยอดขาย</th><th className="p-2 text-right border border-gray-300">ต้นทุนใช้งาน</th><th className="p-2 text-right border border-gray-300">ต้นทุนของเสีย</th><th className="p-2 text-right border border-gray-300">กำไรขั้นต้น</th></tr></thead>
+                  <table className="w-full text-[10px]"><thead className="bg-gray-200"><tr><th className="p-2 text-left border border-gray-300">วันที่/รอบ</th>{isSeniorMgmtRole(auth.role) && <th className="p-2 text-right border border-gray-300">ยอดขาย</th>}<th className="p-2 text-right border border-gray-300">ต้นทุนใช้งาน</th><th className="p-2 text-right border border-gray-300">ต้นทุนของเสีย</th>{isSeniorMgmtRole(auth.role) && <th className="p-2 text-right border border-gray-300">กำไรขั้นต้น</th>}</tr></thead>
                     <tbody>
                       {printData.data.map((day, idx) => {
                         const isPending = day.sales === null; const isSkipped = day.type === 'skipped';
                         const profit = isPending || isSkipped ? null : ((day.sales || 0) - (day.totalUsedVal + day.totalWasteVal));
-                        return ( <tr key={idx} className="border-b border-gray-200"><td className="p-2 font-bold border border-gray-300">{day.days > 1 && !isSkipped ? `${day.startDate} - ${day.endDate}` : (day.endDate || day.date)}</td><td className="p-2 text-right border border-gray-300">{isPending && !isSkipped ? 'รอระบุยอดขาย' : (isSkipped ? '-' : formatMoney(day.sales))}</td><td className="p-2 text-right border border-gray-300">{formatMoney(day.totalUsedVal)}</td><td className="p-2 text-right text-red-600 border border-gray-300">{formatMoney(day.totalWasteVal)}</td><td className="p-2 text-right font-bold border border-gray-300">{isPending || isSkipped ? '-' : formatMoney(profit)}</td></tr> );
+                        return ( <tr key={idx} className="border-b border-gray-200"><td className="p-2 font-bold border border-gray-300">{day.days > 1 && !isSkipped ? `${day.startDate} - ${day.endDate}` : (day.endDate || day.date)}</td>{isSeniorMgmtRole(auth.role) && <td className="p-2 text-right border border-gray-300">{isPending && !isSkipped ? 'รอระบุยอดขาย' : (isSkipped ? '-' : formatMoney(day.sales))}</td>}<td className="p-2 text-right border border-gray-300">{formatMoney(day.totalUsedVal)}</td><td className="p-2 text-right text-red-600 border border-gray-300">{formatMoney(day.totalWasteVal)}</td>{isSeniorMgmtRole(auth.role) && <td className="p-2 text-right font-bold border border-gray-300">{isPending || isSkipped ? '-' : formatMoney(profit)}</td>}</tr> );
                       })}
                     </tbody>
                   </table>
@@ -2833,7 +2846,7 @@
               </div>
               <div className="flex flex-col items-end space-y-1">
                 <div className="flex items-center gap-1.5">
-                  {isMgmtRole(auth.role) && (
+                  {isSeniorMgmtRole(auth.role) && (
                     <button onClick={() => { setActiveTab('history'); setHistoryMode('logs'); }} className={`text-xs font-bold px-2 py-1 rounded border transition-colors ${activeTab === 'history' && historyMode === 'logs' ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'}`} title="เปิดดูบันทึกการใช้งานย้อนหลัง">📋 Log</button>
                   )}
                   <button onClick={handleLogout} className="text-red-500 text-xs font-bold bg-red-50 px-2 py-1 rounded border border-red-100 hover:bg-red-100 transition-colors">ออกระบบ</button>
@@ -2847,7 +2860,7 @@
               {auth.role !== 'staff' && (<><button onClick={() => setActiveTab('purchase')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 ${activeTab === 'purchase' ? 'border-blue-600 text-blue-600 bg-blue-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>สั่งของ</button><button onClick={() => setActiveTab('recordPurchase')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 ${activeTab === 'recordPurchase' ? 'border-blue-600 text-blue-600 bg-blue-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>รับของ</button><button onClick={() => setActiveTab('manageItems')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 ${activeTab === 'manageItems' ? 'border-blue-600 text-blue-600 bg-blue-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>จัดเรียง</button><button onClick={() => setActiveTab('settings')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 ${activeTab === 'settings' ? 'border-blue-600 text-blue-600 bg-blue-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>ตั้งค่า</button></>)}
               <button onClick={() => setActiveTab('dailyCount')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 ${activeTab === 'dailyCount' ? 'border-red-600 text-red-600 bg-red-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>เช็คสต๊อก</button>
               {auth.role !== 'staff' && <button onClick={() => setActiveTab('history')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 ${activeTab === 'history' ? 'border-blue-600 text-blue-600 bg-blue-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>ประวัติ</button>}
-              {isMgmtRole(auth.role) && <button onClick={() => setActiveTab('cashMgmt')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 relative ${activeTab === 'cashMgmt' ? 'border-green-600 text-green-600 bg-green-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>💵 เงินสด</button>}
+              {isSeniorMgmtRole(auth.role) && <button onClick={() => setActiveTab('cashMgmt')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 relative ${activeTab === 'cashMgmt' ? 'border-green-600 text-green-600 bg-green-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>💵 เงินสด</button>}
             </div>
           </div>
 
@@ -2867,7 +2880,7 @@
                             <span>มียอดขายรอเช็คสต๊อก {uncheckedSalesInfo.pendingSalesRecs.length} วัน (รวม {formatMoney(uncheckedSalesInfo.totalPendingSales)} บาท)</span>
                           </div>
                           <p className="text-[11px] text-amber-800 mt-0.5">
-                            ยอดขายของวันที่ {uncheckedSalesInfo.pendingSalesRecs.map(r => `${r.date} (${r.closedDay ? 'ร้านปิด' : formatMoney(getRecordDailySalesVal(r)) + ' บ.'})`).join(', ')} <strong>ยังไม่ถูกนำมารวมในงบกำไรขาดทุน (P&L)</strong> จนกว่าจะเช็คสต๊อกเพื่อคำนวณต้นทุนวัตถุดิบคู่กัน
+                            ยอดขายของวันที่ {uncheckedSalesInfo.pendingSalesRecs.map(r => `${r.date} (${r.closedDay ? 'ร้านปิด' : formatMoney(getRecordDailySalesVal(r)) + ' บ.'})`).join(', ')} <strong>{isSeniorMgmtRole(auth.role) ? 'ยังไม่ถูกนำมารวมในงบกำไรขาดทุน (P&L)' : 'ยังรอการตรวจนับสต๊อกเพื่อคำนวณต้นทุนวัตถุดิบคู่กัน'}</strong>{isSeniorMgmtRole(auth.role) ? ' จนกว่าจะเช็คสต๊อกเพื่อคำนวณต้นทุนวัตถุดิบคู่กัน' : ''}
                           </p>
                         </div>
                       )}
@@ -3174,7 +3187,7 @@
                   );
                 })()}
 
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className={`grid grid-cols-1 ${isSeniorMgmtRole(auth.role) ? 'lg:grid-cols-2' : ''} gap-4`}>
                   <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-col">
                     <div className="flex justify-between items-start mb-4 border-b border-gray-100 pb-2">
                       <h2 className="font-bold text-gray-700 flex items-center text-lg"><span className="w-2 h-6 bg-orange-500 rounded-full mr-2"></span>บันทึกค่าใช้จ่ายรายวัน</h2>
@@ -3197,7 +3210,7 @@
                            {expenseInput.id && <button onClick={() => setExpenseInput({ id: null, name: '', amount: '', payMethod: 'เงินสด' })} className="bg-gray-200 hover:bg-gray-300 text-gray-700 px-2 rounded-lg font-bold text-xs shrink-0">ยกเลิก</button>}
                          </div>
                        </div>
-                       <p className="text-[9px] text-orange-600 mt-2">* ค่าใช้จ่ายที่บันทึกตรงนี้ จะถูกนำไปหักออกจากกำไรขั้นต้น (Gross Profit) ของวันนั้นๆ อัตโนมัติ หากกรอกผิดสามารถแก้ไขหรือลบในประวัติด้านล่างได้ทันที</p>
+                       <p className="text-[9px] text-orange-600 mt-2">{isSeniorMgmtRole(auth.role) ? '* ค่าใช้จ่ายที่บันทึกตรงนี้ จะถูกนำไปหักออกจากกำไรขั้นต้น (Gross Profit) ของวันนั้นๆ อัตโนมัติ หากกรอกผิดสามารถแก้ไขหรือลบในประวัติด้านล่างได้ทันที' : '* ค่าใช้จ่ายจุกจิกที่บันทึกตรงนี้จะถูกจัดเก็บแยกตามวันที่ให้อัตโนมัติ หากกรอกผิดสามารถแก้ไขหรือลบในประวัติด้านล่างได้ทันที'}</p>
                     </div>
                     {(() => {
                       const tenDaysAgoObj = new Date(); tenDaysAgoObj.setDate(tenDaysAgoObj.getDate() - 10);
@@ -3222,7 +3235,7 @@
                     })()}
                   </div>
 
-                  {isMgmtRole(auth.role) && (
+                  {isSeniorMgmtRole(auth.role) && (
                     <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-col relative overflow-hidden">
                       <div className="absolute top-0 right-0 w-32 h-32 bg-purple-50 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
                       <div className="flex justify-between items-center mb-4 border-b border-gray-100 pb-2 relative z-10"><h2 className="font-bold text-gray-700 flex items-center text-lg"><span className="w-2 h-6 bg-purple-500 rounded-full mr-2"></span>สรุปรายเดือน (P&L)</h2>{Object.keys(dynamicMonthlyStats).length > 0 ? (<select value={selectedMonth} onChange={(e) => setSelectedMonth(e.target.value)} className="p-1.5 text-xs font-bold bg-white border border-gray-300 rounded-lg text-purple-700 outline-none shadow-sm cursor-pointer">{Object.keys(dynamicMonthlyStats).sort().reverse().map(key => (<option key={key} value={key}>{dynamicMonthlyStats[key].label}</option>))}</select>) : <span className="text-[10px] text-gray-400">ยังไม่มีข้อมูล</span>}</div>
@@ -3265,7 +3278,7 @@
                   )}
                 </div>
 
-                {isMgmtRole(auth.role) && (
+                {isSeniorMgmtRole(auth.role) && (
                   <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
                     <div className="bg-gray-800 px-4 py-3 flex justify-between items-center">
                       <h3 className="font-bold text-white text-sm">เจาะลึกกำไรสุทธิ 10 รอบล่าสุด</h3>
@@ -3514,7 +3527,7 @@
                   </div>
                 </div>
 
-                {isMgmtRole(auth.role) && (
+                {isSeniorMgmtRole(auth.role) && (
                   <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-col">
                     <h2 className="font-bold text-gray-800 text-lg flex items-center mb-3"><span className="text-xl mr-2">🏢</span> จัดการค่าใช้จ่ายคงที่ (Overhead Costs)</h2>
                     <p className="text-[11px] text-gray-500 mb-4 leading-relaxed bg-gray-50 p-2.5 rounded-lg border border-gray-200">* ระบบจะนำยอดค่าใช้จ่ายรายเดือนไป <b>หารเฉลี่ยตามจำนวนวันในเดือนนั้นๆ</b> เพื่อหักเป็นต้นทุนแฝงรายวัน หากบิลจริงยังไม่มา สามารถใส่ "ยอดประเมิน" ไว้ก่อนได้</p>
@@ -4390,7 +4403,9 @@
                   <button onClick={() => setHistoryMode('price')} className={`shrink-0 px-3.5 py-2 text-[11px] sm:text-xs font-bold rounded-md transition-colors ${historyMode === 'price' ? 'bg-white shadow text-blue-700' : 'text-gray-500 hover:text-gray-700'}`}>📈 ประวัติราคา</button>
                   <button onClick={() => setHistoryMode('stockQty')} className={`shrink-0 px-3.5 py-2 text-[11px] sm:text-xs font-bold rounded-md transition-colors ${historyMode === 'stockQty' ? 'bg-white shadow text-blue-700' : 'text-gray-500 hover:text-gray-700'}`}>📦 จำนวนสต๊อก</button>
                   <button onClick={() => setHistoryMode('stockValue')} className={`shrink-0 px-3.5 py-2 text-[11px] sm:text-xs font-bold rounded-md transition-colors ${historyMode === 'stockValue' ? 'bg-white shadow text-blue-700' : 'text-gray-500 hover:text-gray-700'}`}>💰 มูลค่า(FIFO)</button>
-                  <button onClick={() => setHistoryMode('logs')} className={`shrink-0 px-3.5 py-2 text-[11px] sm:text-xs font-bold rounded-md transition-colors flex items-center gap-1 ${historyMode === 'logs' ? 'bg-white shadow text-indigo-700' : 'text-gray-500 hover:text-gray-700'}`}>📋 บันทึก Log <span className={`text-[9px] px-1.5 py-0.2 rounded-full ${historyMode === 'logs' ? 'bg-indigo-100 text-indigo-700' : 'bg-gray-300 text-gray-600'}`}>{activityLogs.length}</span></button>
+                  {isSeniorMgmtRole(auth.role) && (
+                    <button onClick={() => setHistoryMode('logs')} className={`shrink-0 px-3.5 py-2 text-[11px] sm:text-xs font-bold rounded-md transition-colors flex items-center gap-1 ${historyMode === 'logs' ? 'bg-white shadow text-indigo-700' : 'text-gray-500 hover:text-gray-700'}`}>📋 บันทึก Log <span className={`text-[9px] px-1.5 py-0.2 rounded-full ${historyMode === 'logs' ? 'bg-indigo-100 text-indigo-700' : 'bg-gray-300 text-gray-600'}`}>{activityLogs.length}</span></button>
+                  )}
                 </div>
 
                 {historyMode === 'daily' && (
@@ -4401,7 +4416,7 @@
                     </div>
                     <div className="overflow-x-auto rounded-lg border border-gray-200 shadow-sm">
                       <table className="w-full text-left text-[11px] whitespace-nowrap">
-                        <thead className="bg-gray-800 text-white font-bold"><tr><th className="px-2 py-2 text-left border-r border-gray-700">วันที่/รอบ</th><th className="px-2 py-2 text-right border-r border-gray-700">ยอดขาย</th><th className="px-2 py-2 text-right border-r border-gray-700 text-blue-300">ทุนใช้งาน</th><th className="px-2 py-2 text-right border-r border-gray-700 text-red-300">ทุนเสีย</th><th className="px-2 py-2 text-right font-bold text-green-300">กำไร</th></tr></thead>
+                        <thead className="bg-gray-800 text-white font-bold"><tr><th className="px-2 py-2 text-left border-r border-gray-700">วันที่/รอบ</th>{isSeniorMgmtRole(auth.role) && <th className="px-2 py-2 text-right border-r border-gray-700">ยอดขาย</th>}<th className="px-2 py-2 text-right border-r border-gray-700 text-blue-300">ทุนใช้งาน</th><th className="px-2 py-2 text-right border-r border-gray-700 text-red-300">ทุนเสีย</th>{isSeniorMgmtRole(auth.role) && <th className="px-2 py-2 text-right font-bold text-green-300">กำไร</th>}</tr></thead>
                         <tbody className="divide-y divide-gray-200 bg-white">
                         {dailyHistory.map((day) => {
                           const isExpanded = expandedHistoryDate === (day.id || day.date);
@@ -4411,14 +4426,18 @@
                             <React.Fragment key={day.id || day.date}>
                               <tr onClick={() => !isSkipped && toggleHistoryRow(day.id || day.date)} className={`${isSkipped ? 'bg-orange-50/40' : 'hover:bg-blue-50 active:bg-blue-100 cursor-pointer'} transition-colors ${isExpanded ? 'bg-blue-50 border-l-[3px] border-l-blue-500' : 'border-l-[3px] border-l-transparent'}`}>
                                 <td className="px-2 py-2.5 font-bold flex items-center"><span className={`w-1.5 h-1.5 rounded-full mr-1.5 shadow-sm ${day.days > 1 || isSkipped ? 'bg-orange-400' : 'bg-green-500'}`}></span>{day.days > 1 && !isSkipped ? `${day.startDate} - ${day.endDate}` : (day.endDate || day.date)}</td>
-                                <td className="px-2 py-2.5 text-right font-bold text-gray-800 border-l border-gray-100">{isPending && !isSkipped ? <span className="text-[10px] text-yellow-600 bg-yellow-100 px-1.5 py-0.5 rounded border border-yellow-200 shadow-sm">รอระบุยอดขาย</span> : (isSkipped ? '-' : formatMoney(day.sales))}</td>
+                                {isSeniorMgmtRole(auth.role) && (
+                                  <td className="px-2 py-2.5 text-right font-bold text-gray-800 border-l border-gray-100">{isPending && !isSkipped ? <span className="text-[10px] text-yellow-600 bg-yellow-100 px-1.5 py-0.5 rounded border border-yellow-200 shadow-sm">รอระบุยอดขาย</span> : (isSkipped ? '-' : formatMoney(day.sales))}</td>
+                                )}
                                 <td className="px-2 py-2.5 text-right font-bold text-blue-700 border-l border-gray-100">{day.totalUsedVal > 0 ? formatMoney(day.totalUsedVal) : (isSkipped ? <span className="text-[9px] text-orange-400 font-normal italic">ยอดยกไป</span> : '-')}</td>
                                 <td className="px-2 py-2.5 text-right font-bold text-red-600 border-l border-gray-100">{day.totalWasteVal > 0 ? formatMoney(day.totalWasteVal) : '-'}</td>
-                                <td className="px-2 py-2.5 text-right font-bold text-green-700 bg-green-50/50 border-l border-gray-100">{isPending || isSkipped ? '-' : formatMoney(profit)}</td>
+                                {isSeniorMgmtRole(auth.role) && (
+                                  <td className="px-2 py-2.5 text-right font-bold text-green-700 bg-green-50/50 border-l border-gray-100">{isPending || isSkipped ? '-' : formatMoney(profit)}</td>
+                                )}
                               </tr>
                               {isExpanded && !isSkipped && (
                                 <tr>
-                                  <td colSpan="5" className="p-0 bg-gray-100/80 border-b-2 border-gray-300 animate-in slide-in-from-top-1">
+                                  <td colSpan={isSeniorMgmtRole(auth.role) ? 5 : 3} className="p-0 bg-gray-100/80 border-b-2 border-gray-300 animate-in slide-in-from-top-1">
                                     <div className="p-2 sm:p-3 border-l-4 border-blue-500 overflow-x-auto">
                                       {isMgmtRole(auth.role) && (
                                         <div className="mb-3 flex flex-wrap justify-between items-center gap-2">
@@ -4761,7 +4780,7 @@
                   </div>
                 )}
 
-                {historyMode === 'logs' && (() => {
+                {historyMode === 'logs' && isSeniorMgmtRole(auth.role) && (() => {
                   const nowTs = Date.now();
                   const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
                   const rangeCutoffs = {
@@ -4928,7 +4947,7 @@
           </div>
 
           {/* ===== TAB: หน้าจัดการเงินสด ===== */}
-          {activeTab === 'cashMgmt' && isMgmtRole(auth.role) && (
+          {activeTab === 'cashMgmt' && isSeniorMgmtRole(auth.role) && (
             <div className="p-3 max-w-5xl mx-auto space-y-4 animate-in fade-in">
               {/* Header Summary */}
               <div className="bg-gradient-to-r from-green-600 to-emerald-600 rounded-xl p-4 text-white shadow-lg">
