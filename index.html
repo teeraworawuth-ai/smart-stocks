@@ -223,6 +223,118 @@
       const [loginPin, setLoginPin] = useState(''); const [activeTab, setActiveTab] = useState('dashboard');
       const branches = [{ id: 'branch1', name: 'ครัวแสนสุข' }, { id: 'demo', name: 'เดโม (ทดลองใช้งาน)' }];
       const [selectedBranch, setSelectedBranch] = useState('branch1');
+
+      const isMgmtRole = (role) => role === 'owner' || role === 'manager' || role === 'deputy';
+      const ROLE_META = {
+        owner:   { label: 'แอดมิน',       icon: '👑', badge: 'bg-purple-100 text-purple-800 border-purple-300' },
+        manager: { label: 'ผู้จัดการ',     icon: '👔', badge: 'bg-blue-100 text-blue-800 border-blue-300' },
+        deputy:  { label: 'รองผู้จัดการ', icon: '🛡️', badge: 'bg-teal-100 text-teal-800 border-teal-300' },
+        staff:   { label: 'พนักงาน',      icon: '👤', badge: 'bg-gray-100 text-gray-700 border-gray-300' }
+      };
+      const LOG_CAT_META = {
+        auth:     { label: 'เข้าระบบ',     icon: '🔐', badge: 'bg-slate-100 text-slate-700 border-slate-200' },
+        stock:    { label: 'เช็คสต๊อก',    icon: '📝', badge: 'bg-red-50 text-red-700 border-red-200' },
+        purchase: { label: 'สั่ง/รับของ',  icon: '🛒', badge: 'bg-blue-50 text-blue-700 border-blue-200' },
+        sales:    { label: 'ยอดขาย',      icon: '💰', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+        cash:     { label: 'เงินสด/จ่าย', icon: '💵', badge: 'bg-amber-50 text-amber-800 border-amber-200' },
+        item:     { label: 'วัตถุดิบ',     icon: '📦', badge: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
+        settings: { label: 'ตั้งค่า/ระบบ', icon: '⚙️', badge: 'bg-purple-50 text-purple-700 border-purple-200' }
+      };
+      const MAX_ACTIVITY_LOGS = 400;
+      const [activityLogs, setActivityLogs] = useState([]);
+      const [logRoleFilter, setLogRoleFilter] = useState('all');
+      const [logCatFilter, setLogCatFilter] = useState('all');
+      const [logRangeFilter, setLogRangeFilter] = useState('30d');
+      const [logSearch, setLogSearch] = useState('');
+      const [logVisibleLimit, setLogVisibleLimit] = useState(50);
+      const initialEditLogTimersRef = useRef({});
+      const initialEditPrevRef = useRef({});
+      const pendingPreloadLogsRef = useRef([]);
+
+      const formatLogDateTime = (ts) => {
+        if (!ts) return '-';
+        const d = new Date(ts);
+        if (isNaN(d.getTime())) return '-';
+        const dd = String(d.getDate()).padStart(2, '0');
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const yyyy = d.getFullYear();
+        const hh = String(d.getHours()).padStart(2, '0');
+        const mi = String(d.getMinutes()).padStart(2, '0');
+        const ss = String(d.getSeconds()).padStart(2, '0');
+        return `${dd}/${mm}/${yyyy} ${hh}:${mi}:${ss}`;
+      };
+      const formatRelativeTime = (ts) => {
+        if (!ts) return '';
+        const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+        if (diffSec < 60) return 'เมื่อสักครู่';
+        if (diffSec < 3600) return `${Math.floor(diffSec / 60)} นาทีที่แล้ว`;
+        if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} ชม.ที่แล้ว`;
+        return `${Math.floor(diffSec / 86400)} วันที่แล้ว`;
+      };
+      const addActivityLog = (cat, action, detail = '', overrideAuth = null) => {
+        const who = overrideAuth || auth;
+        if (!who || !who.role) return;
+        const staffName = (overrideAuth?.staffName || staffNameInput || '').trim();
+        const actorName = who.role === 'staff'
+          ? (staffName ? `พนักงาน (${staffName})` : 'พนักงาน')
+          : (who.name || ROLE_META[who.role]?.label || who.role);
+        const entry = {
+          id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          ts: Date.now(),
+          role: who.role,
+          actor: actorName,
+          cat: LOG_CAT_META[cat] ? cat : 'settings',
+          action: String(action || ''),
+          detail: String(detail || '').slice(0, 240)
+        };
+        if (!isDataLoaded) pendingPreloadLogsRef.current = [entry, ...pendingPreloadLogsRef.current].slice(0, 10);
+        setActivityLogs(prev => [entry, ...(Array.isArray(prev) ? prev : [])].slice(0, MAX_ACTIVITY_LOGS));
+      };
+      const scheduleInitialEditLog = (itemId, itemName, fieldLabel, oldVal, newVal, unitStr, customAction = null) => {
+        const key = `${itemId}:${fieldLabel}`;
+        if (initialEditPrevRef.current[key] === undefined) initialEditPrevRef.current[key] = oldVal;
+        if (initialEditLogTimersRef.current[key]) clearTimeout(initialEditLogTimersRef.current[key]);
+        initialEditLogTimersRef.current[key] = setTimeout(() => {
+          const origVal = initialEditPrevRef.current[key];
+          delete initialEditPrevRef.current[key];
+          delete initialEditLogTimersRef.current[key];
+          if (String(origVal ?? '') !== String(newVal ?? '')) {
+            addActivityLog('settings', customAction || `แก้${fieldLabel}เริ่มต้น`, `${itemName}: ${origVal === '' || origVal === undefined ? 0 : origVal} → ${newVal === '' ? 0 : newVal}${unitStr ? ' ' + unitStr : ''}`);
+          }
+        }, 1200);
+      };
+      const exportActivityLogsCSV = (rows) => {
+        const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const header = ['วันเวลา', 'บทบาท', 'ผู้ใช้งาน', 'หมวดกิจกรรม', 'การกระทำ', 'รายละเอียด'];
+        const lines = [header.map(csvEsc).join(',')].concat(
+          (rows || []).map(l => [
+            formatLogDateTime(l.ts),
+            ROLE_META[l.role]?.label || l.role,
+            l.actor,
+            LOG_CAT_META[l.cat]?.label || l.cat,
+            l.action,
+            l.detail
+          ].map(csvEsc).join(','))
+        );
+        const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `smart-stocks-log-${selectedBranch}-${getTodayFormatted()}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+      };
+      const handlePruneOldLogs = () => {
+        if (auth.role !== 'owner') return alert('เฉพาะแอดมินเท่านั้นที่สามารถล้าง Log เก่าได้');
+        const cutoff = Date.now() - 30 * 86400000;
+        const oldCount = activityLogs.filter(l => (l.ts || 0) < cutoff).length;
+        if (oldCount === 0) return alert('ไม่มี Log ที่เก่ากว่า 30 วัน');
+        if (!window.confirm(`ยืนยันลบ Log ที่เก่ากว่า 30 วัน จำนวน ${oldCount} รายการ?`)) return;
+        const kept = activityLogs.filter(l => (l.ts || 0) >= cutoff);
+        const entry = { id: `log-${Date.now()}-prune`, ts: Date.now(), role: auth.role, actor: auth.name || 'แอดมิน', cat: 'settings', action: 'ล้าง Log เก่า (>30 วัน)', detail: `ลบออก ${oldCount} รายการ (คงเหลือ ${kept.length} รายการ)` };
+        setActivityLogs([entry, ...kept].slice(0, MAX_ACTIVITY_LOGS));
+        alert(`ล้าง Log เก่า ${oldCount} รายการเรียบร้อยแล้ว`);
+      };
       
       const [categoryOrder, setCategoryOrder] = useState([]); const [vendors, setVendors] = useState([]); const [expCats, setExpCats] = useState([]);
       const [newCategoryInput, setNewCategoryInput] = useState(''); const [newVendorInput, setNewVendorInput] = useState(''); const [newExpCat, setNewExpCat] = useState('');
@@ -405,6 +517,15 @@
                 setMonthlyOverheads(loadedData.monthlyOverheads || {});
                 if (loadedData.expenseCategories) setExpCats(loadedData.expenseCategories); else setExpCats(['ค่าแก๊ส', 'น้ำแข็ง', 'ซื้อของจุกจิก', 'ค่าซ่อมบำรุง']);
                 setDailySalesRecords(salesMig); setCashDeposits(migD(loadedData.cashDeposits));
+                const cloudLogs = Array.isArray(loadedData.activityLogs) ? loadedData.activityLogs : [];
+                if (pendingPreloadLogsRef.current.length > 0) {
+                  const cloudIds = new Set(cloudLogs.map(l => l.id));
+                  const extra = pendingPreloadLogsRef.current.filter(l => !cloudIds.has(l.id));
+                  pendingPreloadLogsRef.current = [];
+                  setActivityLogs([...extra, ...cloudLogs].slice(0, MAX_ACTIVITY_LOGS));
+                } else {
+                  setActivityLogs(cloudLogs.slice(0, MAX_ACTIVITY_LOGS));
+                }
 
                 // คำนวณวันทำการเช็คสต๊อกปัจจุบัน (Active Stock Date) ตามกฎ 04:00 น. และสถานะปิดรอบสิ้นวัน
                 const calTodayStr = formatDDMMYYYY(new Date());
@@ -435,7 +556,7 @@
                 setDbSizeInfo({ kbLength: (bytes / 1024).toFixed(1), percentUsed: ((bytes / 1048576) * 100).toFixed(2), estDaysLeft: loadedData.dailyHistory?.length > 0 ? Math.floor((1048576 - bytes) / (bytes / loadedData.dailyHistory.length)) : 'N/A', isCompressed: isComp });
               } else {
                 if (selectedBranch === 'demo') { injectDemoData(); } 
-                else { setInventory([]); setDailyHistory([]); setReceipts([]); setPendingPOs([]); setDailyExpenses([]); setMonthlyOverheads({}); setCategoryOrder(['เนื้อสัตว์', 'อาหารทะเล', 'ผักสด', 'ของแห้ง', 'เครื่องปรุง', 'เครื่องดื่ม', 'อื่นๆ']); setVendors(['ตลาดสด', 'Makro', 'ร้านเจ๊หมวย']); setExpCats(['ค่าแก๊ส', 'น้ำแข็ง', 'ซื้อของจุกจิก', 'ค่าซ่อมบำรุง']); }
+                else { setInventory([]); setDailyHistory([]); setReceipts([]); setPendingPOs([]); setDailyExpenses([]); setMonthlyOverheads({}); setDailySalesRecords([]); setCashDeposits([]); setActivityLogs([]); setCategoryOrder(['เนื้อสัตว์', 'อาหารทะเล', 'ผักสด', 'ของแห้ง', 'เครื่องปรุง', 'เครื่องดื่ม', 'อื่นๆ']); setVendors(['ตลาดสด', 'Makro', 'ร้านเจ๊หมวย']); setExpCats(['ค่าแก๊ส', 'น้ำแข็ง', 'ซื้อของจุกจิก', 'ค่าซ่อมบำรุง']); }
                 setDbSizeInfo({ kbLength: 0, percentUsed: 0, estDaysLeft: 'N/A', isCompressed: true });
               }
               setIsDataLoaded(true); setIsSyncActive(true);
@@ -450,7 +571,7 @@
         if (!db || !isSyncActive || !isDataLoaded) return;
         const saveToFirebase = async () => {
           try {
-            const fullData = { inventory, dailyHistory, receipts, categoryOrder, vendors, pendingPOs, dailyExpenses, monthlyOverheads, expenseCategories: expCats, dailySalesRecords, cashDeposits, activeStockDate };
+            const fullData = { inventory, dailyHistory, receipts, categoryOrder, vendors, pendingPOs, dailyExpenses, monthlyOverheads, expenseCategories: expCats, dailySalesRecords, cashDeposits, activeStockDate, activityLogs };
             const compressedBase64 = compressData(fullData);
             if(compressedBase64) {
               if (compressedBase64 !== lastSavedPayload.current) { lastSavedPayload.current = compressedBase64; await window.FirebaseAPI.setDoc(window.FirebaseAPI.doc(db, "restaurant_data", selectedBranch), { compressedPayload: compressedBase64, lastUpdated: new Date().toISOString() }); }
@@ -464,7 +585,7 @@
         };
         const timer = setTimeout(saveToFirebase, 2500); 
         return () => clearTimeout(timer);
-      }, [inventory, dailyHistory, receipts, categoryOrder, vendors, pendingPOs, dailyExpenses, monthlyOverheads, expCats, dailySalesRecords, cashDeposits, activeStockDate, db, isSyncActive, selectedBranch, isDataLoaded]);
+      }, [inventory, dailyHistory, receipts, categoryOrder, vendors, pendingPOs, dailyExpenses, monthlyOverheads, expCats, dailySalesRecords, cashDeposits, activeStockDate, activityLogs, db, isSyncActive, selectedBranch, isDataLoaded]);
 
       // Reconcile local inventory with the shared catalog: add new recipe ingredients, follow renames,
       // follow market/custom prices set in the cost app, and give every item a code (stock-only display).
@@ -1067,35 +1188,59 @@
 
       const handleLogin = (e) => {
         e.preventDefault();
-        if (loginPin === '1245') { setAuth({ loggedIn: true, role: 'owner', name: 'เจ้าของร้าน' }); setActiveTab('dashboard'); }
-        else if (loginPin === '1357') { setAuth({ loggedIn: true, role: 'manager', name: 'ผู้จัดการ' }); setActiveTab('dashboard'); }
-        else if (loginPin === '1234') { setAuth({ loggedIn: true, role: 'staff', name: 'พนักงาน' }); setActiveTab('dailyCount'); }
-        else { alert('รหัสผ่านไม่ถูกต้อง'); }
+        const branchLabel = branches.find(b => b.id === selectedBranch)?.name || selectedBranch;
+        if (loginPin === '6758') {
+          const nextAuth = { loggedIn: true, role: 'owner', name: 'แอดมิน' };
+          setAuth(nextAuth); setActiveTab('dashboard');
+          addActivityLog('auth', 'เข้าสู่ระบบ', `สาขา: ${branchLabel}`, nextAuth);
+        } else if (loginPin === '5647') {
+          const nextAuth = { loggedIn: true, role: 'manager', name: 'ผู้จัดการ' };
+          setAuth(nextAuth); setActiveTab('dashboard');
+          addActivityLog('auth', 'เข้าสู่ระบบ', `สาขา: ${branchLabel}`, nextAuth);
+        } else if (loginPin === '1245') {
+          const nextAuth = { loggedIn: true, role: 'deputy', name: 'รองผู้จัดการ' };
+          setAuth(nextAuth); setActiveTab('dashboard');
+          addActivityLog('auth', 'เข้าสู่ระบบ', `สาขา: ${branchLabel}`, nextAuth);
+        } else if (loginPin === '1234') {
+          const nextAuth = { loggedIn: true, role: 'staff', name: 'พนักงาน' };
+          setAuth(nextAuth); setActiveTab('dailyCount');
+          addActivityLog('auth', 'เข้าสู่ระบบ', `สาขา: ${branchLabel}`, nextAuth);
+        } else { alert('รหัสผ่านไม่ถูกต้อง'); }
       };
-      const handleLogout = () => { setAuth({ loggedIn: false, role: '', name: '' }); setLoginPin(''); };
+      const handleLogout = () => {
+        const branchLabel = branches.find(b => b.id === selectedBranch)?.name || selectedBranch;
+        addActivityLog('auth', 'ออกจากระบบ', `สาขา: ${branchLabel}`);
+        setAuth({ loggedIn: false, role: '', name: '' }); setLoginPin('');
+      };
 
       const handleAddCategoryInline = () => {
         if (!newCategoryInput.trim()) return; if (categoryOrder.includes(newCategoryInput.trim())) return alert('มีหมวดหมู่นี้อยู่แล้ว');
-        setCategoryOrder([...categoryOrder, newCategoryInput.trim()]); setNewCategoryInput('');
+        const cName = newCategoryInput.trim();
+        setCategoryOrder([...categoryOrder, cName]); setNewCategoryInput('');
+        addActivityLog('item', 'เพิ่มหมวดหมู่', cName);
       };
       const promptEditCategory = (oldCat) => {
         const newCat = window.prompt(`แก้ไขชื่อหมวดหมู่ "${oldCat}" เป็น:`, oldCat);
         if (!newCat || !newCat.trim() || newCat.trim() === oldCat) return;
-        setCategoryOrder(categoryOrder.map(c => c === oldCat ? newCat.trim() : c));
-        setInventory(inventory.map(i => i.category === oldCat ? { ...i, category: newCat.trim() } : i));
+        const trimmed = newCat.trim();
+        setCategoryOrder(categoryOrder.map(c => c === oldCat ? trimmed : c));
+        setInventory(inventory.map(i => i.category === oldCat ? { ...i, category: trimmed } : i));
+        addActivityLog('item', 'แก้ไขหมวดหมู่', `${oldCat} → ${trimmed}`);
       };
       const handleDeleteCategory = (cat) => {
         if (inventory.some(i => i.category === cat)) return alert(`❌ ไม่สามารถลบได้! ยังมีวัตถุดิบค้างอยู่ในหมวด "${cat}" กรุณาจัดการวัตถุดิบก่อน`);
-        if (window.confirm(`ยืนยันการลบหมวดหมู่ "${cat}"?`)) setCategoryOrder(categoryOrder.filter(c => c !== cat));
+        if (window.confirm(`ยืนยันการลบหมวดหมู่ "${cat}"?`)) { setCategoryOrder(categoryOrder.filter(c => c !== cat)); addActivityLog('item', 'ลบหมวดหมู่', cat); }
       };
       const moveCategoryUp = (idx) => { if(idx === 0) return; const newOrder = [...categoryOrder]; [newOrder[idx-1], newOrder[idx]] = [newOrder[idx], newOrder[idx-1]]; setCategoryOrder(newOrder); };
       const moveCategoryDown = (idx) => { if(idx === categoryOrder.length - 1) return; const newOrder = [...categoryOrder]; [newOrder[idx+1], newOrder[idx]] = [newOrder[idx], newOrder[idx+1]]; setCategoryOrder(newOrder); };
 
       const handleAddVendorInline = () => {
         if (!newVendorInput.trim()) return; if (vendors.includes(newVendorInput.trim())) return alert('มีร้านค้านี้อยู่แล้ว');
-        setVendors([...vendors, newVendorInput.trim()]); setNewVendorInput('');
+        const vName = newVendorInput.trim();
+        setVendors([...vendors, vName]); setNewVendorInput('');
+        addActivityLog('item', 'เพิ่มร้านค้า', vName);
       };
-      const handleAddVendor = (name) => { if (name && !vendors.includes(name)) setVendors([...vendors, name]); };
+      const handleAddVendor = (name) => { if (name && !vendors.includes(name)) { setVendors([...vendors, name]); addActivityLog('item', 'เพิ่มร้านค้า', name); } };
       const promptEditVendor = (oldVendor) => {
         const newVendor = window.prompt(`แก้ไขชื่อร้านค้า "${oldVendor}" เป็น:`, oldVendor);
         if (!newVendor || !newVendor.trim() || newVendor.trim() === oldVendor) return;
@@ -1105,27 +1250,32 @@
         setReceipts(receipts.map(r => r.vendor === oldVendor ? { ...r, vendor: trimmed } : r));
         setPendingPOs(pendingPOs.map(p => p.vendor === oldVendor ? { ...p, vendor: trimmed } : p));
         if (selectedVendor === oldVendor) setSelectedVendor(trimmed);
+        addActivityLog('item', 'แก้ไขชื่อร้านค้า', `${oldVendor} → ${trimmed}`);
       };
       const handleDeleteVendor = (vendorName) => {
         if (receipts.some(r => r.vendor === vendorName) || inventory.some(i => i.vendor === vendorName)) return alert(`❌ ไม่สามารถลบได้! ร้านค้าถูกใช้งานอยู่`);
-        if (window.confirm(`ยืนยันการลบร้านค้า "${vendorName}"?`)) setVendors(vendors.filter(v => v !== vendorName));
+        if (window.confirm(`ยืนยันการลบร้านค้า "${vendorName}"?`)) { setVendors(vendors.filter(v => v !== vendorName)); addActivityLog('item', 'ลบร้านค้า', vendorName); }
       };
       const moveVendorUp = (idx) => { if(idx === 0) return; const newOrder = [...vendors]; [newOrder[idx-1], newOrder[idx]] = [newOrder[idx], newOrder[idx-1]]; setVendors(newOrder); };
       const moveVendorDown = (idx) => { if(idx === vendors.length - 1) return; const newOrder = [...vendors]; [newOrder[idx+1], newOrder[idx]] = [newOrder[idx], newOrder[idx+1]]; setVendors(newOrder); };
 
       const handleAddExpCatInline = () => {
         if (!newExpCat.trim()) return; if (expCats.includes(newExpCat.trim())) return alert('มีหมวดนี้อยู่แล้ว');
-        setExpCats([...expCats, newExpCat.trim()]); setNewExpCat('');
+        const eName = newExpCat.trim();
+        setExpCats([...expCats, eName]); setNewExpCat('');
+        addActivityLog('settings', 'เพิ่มหมวดรายจ่าย', eName);
       };
       const promptEditExpCat = (oldCat) => {
         const nCat = window.prompt(`แก้ไขชื่อหมวด "${oldCat}" เป็น:`, oldCat);
         if (!nCat || !nCat.trim() || nCat.trim() === oldCat) return;
-        setExpCats(expCats.map(c => c === oldCat ? nCat.trim() : c));
-        setDailyExpenses(dailyExpenses.map(e => e.name === oldCat ? { ...e, name: nCat.trim() } : e));
+        const trimmed = nCat.trim();
+        setExpCats(expCats.map(c => c === oldCat ? trimmed : c));
+        setDailyExpenses(dailyExpenses.map(e => e.name === oldCat ? { ...e, name: trimmed } : e));
+        addActivityLog('settings', 'แก้ไขหมวดรายจ่าย', `${oldCat} → ${trimmed}`);
       };
       const handleDeleteExpCat = (catName) => {
         if (dailyExpenses.some(e => e.name === catName)) return alert(`❌ ไม่สามารถลบได้! หมวดหมู่นี้ถูกบันทึกในประวัติรายจ่ายแล้ว`);
-        if (window.confirm(`ยืนยันการลบหมวดหมู่ "${catName}"?`)) setExpCats(expCats.filter(c => c !== catName));
+        if (window.confirm(`ยืนยันการลบหมวดหมู่ "${catName}"?`)) { setExpCats(expCats.filter(c => c !== catName)); addActivityLog('settings', 'ลบหมวดรายจ่าย', catName); }
       };
 
       const handleDeleteItem = (id) => {
@@ -1137,6 +1287,7 @@
             pushCatalog(item.catalogId, { tag: 'other' });
           }
           setInventory(inventory.filter(i => i.id !== id));
+          addActivityLog('item', 'ลบวัตถุดิบ', `${item.code ? `[${item.code}] ` : ''}${item.name} (${item.category || '-'})`);
         }
       };
       const moveItemUp = (id) => {
@@ -1244,12 +1395,16 @@
             expectedPrice: item.lastPrice
           }))
         };
-        setPendingPOs([...pendingPOs, newPO]); alert(`ส่งใบสั่งซื้อ (PO) ร้าน ${vendorName} ไปที่หน้า "รับของ" เรียบร้อยแล้ว`);
+        setPendingPOs([...pendingPOs, newPO]);
+        addActivityLog('purchase', 'สร้างใบสั่งซื้อ (PO)', `ร้าน ${vendorName} | ${itemsToOrder.length} รายการ (วันที่ ${newPO.date})`);
+        alert(`ส่งใบสั่งซื้อ (PO) ร้าน ${vendorName} ไปที่หน้า "รับของ" เรียบร้อยแล้ว`);
       };
 
       const handleDeletePO = (poId) => {
+        const po = pendingPOs.find(p => p.id === poId);
         if (!window.confirm('ยกเลิกใบสั่งซื้อ (PO) นี้?')) return;
         setPendingPOs(pendingPOs.filter(p => p.id !== poId));
+        if (po) addActivityLog('purchase', 'ยกเลิกใบสั่งซื้อ (PO)', `ร้าน ${po.vendor} | ${po.items?.length || 0} รายการ`);
       };
 
       const handleLoadPO = (poId) => {
@@ -1262,7 +1417,9 @@
             return { cartId: Date.now() + Math.random(), item: invItem, qty: Number(pItem.qty), price: Number(pItem.expectedPrice), total: Number(pItem.qty) * Number(pItem.expectedPrice), oldPrice: invItem.lastPrice, priceNote: makePriceNote(pItem.expectedPrice, invItem.lastPrice) };
           })
           .filter(Boolean);
-        setBillItems(loadedItems); setPendingPOs(pendingPOs.filter(p => p.id !== poId)); alert('ดึงข้อมูล PO ลงบิลเรียบร้อย สามารถแก้ไขยอดจริงก่อนกดบันทึกได้เลย');
+        setBillItems(loadedItems); setPendingPOs(pendingPOs.filter(p => p.id !== poId));
+        addActivityLog('purchase', 'ดึง PO ลงบิลรับของ', `ร้าน ${po.vendor} | ${loadedItems.length} รายการ`);
+        alert('ดึงข้อมูล PO ลงบิลเรียบร้อย สามารถแก้ไขยอดจริงก่อนกดบันทึกได้เลย');
       };
 
       const handleAddToBill = () => {
@@ -1330,6 +1487,11 @@
         setReceipts(nextReceipts);
         setInventory(recalc.inventory);
         setDailyHistory(recalc.dailyHistory);
+        addActivityLog(
+          'purchase',
+          isEditing ? 'แก้ไขบิลรับของย้อนหลัง' : 'บันทึกรับของ (บิลใหม่)',
+          `วันที่ ${billDateFormatted} | ร้าน ${selectedVendor || '-'} | ${normalizedBillItems.length} รายการ | รวม ${formatMoney(newBill.total)} บ. (${paymentMethod})`
+        );
         if (isEditing) { setEditReceiptModal(null); alert('แก้ไขบิลรับของและอัปเดตข้อมูลสต๊อก/ต้นทุนที่เกี่ยวข้องเรียบร้อยแล้ว'); } 
         else { alert('บันทึกรับของและอัปเดตข้อมูลสต๊อกเรียบร้อยแล้ว'); }
         setBillItems([]); setReceiptDate(getTodayFormatted());
@@ -1357,6 +1519,7 @@
         setReceipts(nextReceipts);
         setInventory(recalc.inventory);
         setDailyHistory(recalc.dailyHistory);
+        addActivityLog('purchase', 'ลบบิลรับของ', `วันที่ ${bill.date} | ร้าน ${bill.vendor || '-'} | ${bill.items?.length || 0} รายการ | รวม ${formatMoney(bill.total)} บ.`);
         if (expandedBillId === bill.id) setExpandedBillId(null);
         alert('ลบบิลรับของและคำนวณปรับปรุงยอดสต๊อก/ต้นทุนเรียบร้อยแล้ว');
       };
@@ -1398,6 +1561,7 @@
           const recalc = recalculateTimeline([...inventory, newMat], dailyHistory, receipts, dailySalesRecords, { forceInitialFromSettings: true, editedInitialItemId: newId });
           setInventory(recalc.inventory);
           setDailyHistory(recalc.dailyHistory);
+          addActivityLog('item', 'เพิ่มวัตถุดิบใหม่', `${newMat.code ? `[${newMat.code}] ` : ''}${newMat.name} (${finalCategory || '-'}) ราคา ${formatNumber(newMat.lastPrice)} บ./${newMat.purchaseUnit || newMat.unit}`);
         } else {
           const prev = inventory.find(i => i.id === d.id) || {}; let extra = { costTag: d.costTag || prev.costTag };
           const newLastPrice = d.lastPrice === '' ? 0 : Number(d.lastPrice);
@@ -1433,6 +1597,12 @@
           const recalc = recalculateTimeline(nextInvList, dailyHistory, receipts, dailySalesRecords, { forceInitialFromSettings: itemModal.sourceTab === 'settings' });
           setInventory(recalc.inventory);
           setDailyHistory(recalc.dailyHistory);
+          const diffParts = [];
+          if (d.name !== prev.name) diffParts.push(`ชื่อ ${prev.name}→${d.name}`);
+          if (finalCategory !== prev.category) diffParts.push(`หมวด ${prev.category || '-'}→${finalCategory || '-'}`);
+          if (newLastPrice !== Number(prev.lastPrice)) diffParts.push(`ราคา ${formatNumber(prev.lastPrice)}→${formatNumber(newLastPrice)}`);
+          if (newConv !== (Number(prev.conversionRate) || 1)) diffParts.push(`ตัวคูณ ${prev.conversionRate || 1}→${newConv}`);
+          addActivityLog('item', 'แก้ไขข้อมูลวัตถุดิบ', `${d.name}${diffParts.length ? ' | ' + diffParts.join(', ') : ''}`);
         }
         setItemModal({ isOpen: false, mode: 'add', sourceTab: 'manage', data: null });
       };
@@ -1812,6 +1982,9 @@
           });
         });
 
+        const actorCheckedBy = auth.role === 'staff'
+          ? (staffNameInput.trim() ? `พนักงาน (${staffNameInput.trim()})` : 'พนักงาน')
+          : (auth.name || ROLE_META[auth.role]?.label || auth.role);
         const draftRecord = {
           id: existingSameDay ? existingSameDay.id : Date.now().toString(),
           date: endDateStr,
@@ -1820,6 +1993,8 @@
           days: daysDiff,
           type: 'checked',
           isDayClosed: isRetroactive ? true : !!isFinalCloseDay,
+          checkedBy: actorCheckedBy,
+          checkedAt: Date.now(),
           sales: existingSameDay ? existingSameDay.sales : null,
           totalOpeningVal: 0,
           totalBoughtVal: 0,
@@ -1840,6 +2015,17 @@
         setInventory(recalc.inventory);
 
         const savedRec = recalc.dailyHistory.find(h => (h.endDate || h.date) === endDateStr);
+        const manualCheckedCnt = draftDetails.filter(d => !d._autoCarry).length;
+        const wasteItemsCnt = draftDetails.filter(d => (Number(d.waste) || 0) > 0).length;
+        const countActionLabel = isRetroactive
+          ? 'ลงสต๊อกย้อนหลัง'
+          : (isFinalCloseDay ? 'ส่งยอดเช็คสต๊อก (ปิดรอบสิ้นวัน)' : 'อัปเดตสต๊อกระหว่างวัน');
+        addActivityLog(
+          'stock',
+          countActionLabel,
+          `วันที่ ${endDateStr} | นับ ${manualCheckedCnt}/${draftDetails.length} รายการ${wasteItemsCnt > 0 ? ` | ของเสีย ${wasteItemsCnt} รายการ` : ''}${isFinalCloseDay && rolloverToDateStr ? ` → เปลี่ยนวันเป็น ${formatDDMMYYYY(parseDDMMYYYY(rolloverToDateStr))}` : ''}`,
+          { ...auth, staffName: staffNameInput }
+        );
         setStockSubmitModal(null);
         setStaffNameInput('');
 
@@ -1874,27 +2060,31 @@
           ? `ยืนยันใช้ยอดขายอัตโนมัติ ${formatMoney(autoSalesAmount)} บาท จากบันทึกยอดขายรายวัน?`
           : 'ยืนยันบันทึกยอดขายรอบนี้?';
         if (!window.confirm(confirmMsg)) return;
+        const targetRecForLog = dailyHistory.find(h => h.id === recordId);
         setDailyHistory(prev => prev.map(h => h.id === recordId ? { ...h, sales: Number(inputVal) } : h));
         setPendingSalesInputs(prev => { const newState = {...prev}; delete newState[recordId]; return newState; });
+        addActivityLog('sales', 'ยืนยันยอดขายปิดรอบ', `วันที่ ${targetRecForLog?.endDate || targetRecForLog?.date || '-'} | ยอด ${formatMoney(Number(inputVal))} บ.${useAutoSales ? ' (อัตโนมัติ)' : ''}`);
         alert(`บันทึกยอดขาย ${formatMoney(Number(inputVal))} บาท และคำนวณกำไรเสร็จสมบูรณ์`);
       };
 
       // ดึงผลเช็คสต๊อกรอบใดก็ได้กลับมาแก้ไขที่หน้าเช็คสต๊อก (โดยยังไม่ลบข้อมูลเดิมจนกว่าจะกดบันทึกใหม่)
       const revertPendingSubmission = (recordId) => {
-        if (auth.role !== 'owner' && auth.role !== 'manager') return alert("เฉพาะเจ้าของร้านหรือผู้จัดการเท่านั้นที่สามารถแก้ไขสต๊อกย้อนหลังได้");
+        if (!isMgmtRole(auth.role)) return alert("เฉพาะแอดมิน ผู้จัดการ หรือรองผู้จัดการเท่านั้นที่สามารถแก้ไขสต๊อกย้อนหลังได้");
         const targetRecord = dailyHistory.find(h => h.id === recordId); if (!targetRecord) return;
+        addActivityLog('stock', 'เปิดแก้ไขผลเช็คสต๊อกย้อนหลัง', `วันที่ ${targetRecord.endDate || targetRecord.date}`);
         jumpToCountForDate(targetRecord.endDate || targetRecord.date);
       };
 
       // ลบผลเช็คสต๊อกรอบที่เลือก (สำหรับกรณีคีย์ผิดวัน และต้องการให้ระบบรวบยอดหรือคืนค่าสต๊อกอัตโนมัติ)
       const deleteHistoryRecord = (recordId) => {
-        if (auth.role !== 'owner') return alert("เฉพาะเจ้าของร้านเท่านั้นที่สามารถลบประวัติการเช็คสต๊อกได้");
+        if (!isMgmtRole(auth.role)) return alert("เฉพาะแอดมิน ผู้จัดการ หรือรองผู้จัดการเท่านั้นที่สามารถลบประวัติการเช็คสต๊อกได้");
         const targetRecord = dailyHistory.find(h => h.id === recordId); if (!targetRecord) return;
         if (!window.confirm(`⚠️ ยืนยันการลบผลเช็คสต๊อกประจำวันที่ ${targetRecord.endDate || targetRecord.date}?\n\nระบบจะคำนวณปรับปรุงยอดสต๊อกและรวมช่วงวันในรอบถัดไป (ถ้ามี) ให้อัตโนมัติ`)) return;
         const remainingHistory = dailyHistory.filter(h => h.id !== recordId);
         const recalc = recalculateTimeline(inventory, remainingHistory, receipts, dailySalesRecords);
         setDailyHistory(recalc.dailyHistory);
         setInventory(recalc.inventory);
+        addActivityLog('stock', 'ลบผลเช็คสต๊อก', `วันที่ ${targetRecord.endDate || targetRecord.date}`);
         alert(`ลบผลเช็คสต๊อกวันที่ ${targetRecord.endDate || targetRecord.date} และคำนวณข้อมูลที่เกี่ยวข้องใหม่เรียบร้อยแล้ว`);
       };
 
@@ -1905,17 +2095,25 @@
         if(recordId) { const targetRecord = dailyHistory.find(h => h.id === recordId); if(targetRecord) { formattedDate = targetRecord.endDate || targetRecord.date; } }
         if (expenseInput.id) {
           setDailyExpenses(dailyExpenses.map(e => e.id === expenseInput.id ? { ...e, date: formattedDate, name: fn, amount: Number(expenseInput.amount), payMethod: expenseInput.payMethod || 'เงินสด' } : e));
+          addActivityLog('cash', 'แก้ไขรายจ่ายรายวัน', `วันที่ ${formattedDate} | ${fn} | ${formatMoney(Number(expenseInput.amount))} บ. (${expenseInput.payMethod || 'เงินสด'})`);
           setExpenseInput({ id: null, name: '', amount: '', payMethod: 'เงินสด' });
         } else {
           const newExp = { id: `exp-${Date.now()}`, date: formattedDate, name: fn, amount: Number(expenseInput.amount), payMethod: expenseInput.payMethod || 'เงินสด' };
           setDailyExpenses([...dailyExpenses, newExp]);
+          addActivityLog('cash', 'เพิ่มรายจ่ายรายวัน', `วันที่ ${formattedDate} | ${fn} | ${formatMoney(newExp.amount)} บ. (${newExp.payMethod})`);
           setExpenseInput({ id: null, name: '', amount: '', payMethod: 'เงินสด' });
         }
       };
       
-      const handleDeleteExpense = (id) => setDailyExpenses(dailyExpenses.filter(e => e.id !== id));
+      const handleDeleteExpense = (id) => {
+        const target = dailyExpenses.find(e => e.id === id);
+        setDailyExpenses(dailyExpenses.filter(e => e.id !== id));
+        if (target) addActivityLog('cash', 'ลบรายจ่ายรายวัน', `วันที่ ${target.date} | ${target.name} | ${formatMoney(target.amount)} บ.`);
+      };
       const handleUpdateExpense = (id, newAmount) => {
+        const target = dailyExpenses.find(e => e.id === id);
         setDailyExpenses(dailyExpenses.map(e => e.id === id ? {...e, amount: Number(newAmount)} : e));
+        if (target) addActivityLog('cash', 'แก้ไขยอดรายจ่ายรายวัน', `วันที่ ${target.date} | ${target.name}: ${formatMoney(target.amount)} → ${formatMoney(Number(newAmount))} บ.`);
         setEditingExpId(null); setEditingExpAmount('');
       };
 
@@ -1933,6 +2131,7 @@
         setReceipts(prev => prev.map(r =>
           selectedIds.includes(String(r.id)) ? {...r, method: apPayMethod, paidAt: pDateStr} : r
         ));
+        addActivityLog('cash', 'ชำระบิลค้างจ่าย (AP)', `ร้าน ${[...vendorSet][0] || '-'} | ${selectedIds.length} บิล | รวม ${formatMoney(totalAmount)} บ. (${apPayMethod} วันที่ ${pDateStr})`);
         setApSelectedBills({});
         alert(`ชำระเงิน ${selectedIds.length} บิล (ยอดรวม ${formatMoney(totalAmount)} บ.) เรียบร้อยแล้ว`);
       };
@@ -1955,6 +2154,7 @@
         if (existingMonths.length > 0) { const lastMonth = existingMonths[existingMonths.length - 1]; const lastItems = getOverheadList(lastMonth); newItems = lastItems.map(item => ({ ...item, id: `oh-${Date.now()}-${Math.random()}`, actual: '' })); } 
         else { newItems = [{ id: `oh-${Date.now()}`, name: 'ค่าเช่า', estimate: 0, actual: '' }]; }
         setMonthlyOverheads({...monthlyOverheads, [nextMonth]: newItems});
+        addActivityLog('settings', 'เปิดเดือนค่าใช้จ่ายคงที่', `เดือน ${nextMonth} (${newItems.length} รายการ)`);
       };
 
       const handleAddOverheadItem = (monthKey) => {
@@ -1962,12 +2162,28 @@
         const est = window.prompt("ยอดประมาณการ (บาท):"); if (!est) return;
         const newItem = { id: `oh-${Date.now()}`, name, estimate: Number(est), actual: '' };
         setMonthlyOverheads({ ...monthlyOverheads, [monthKey]: [...getOverheadList(monthKey), newItem] });
+        addActivityLog('settings', 'เพิ่มค่าใช้จ่ายคงที่', `เดือน ${monthKey} | ${name} | ประมาณการ ${formatMoney(Number(est))} บ.`);
       };
 
-      const handleUpdateOverheadItem = (monthKey, id, field, value) => { setMonthlyOverheads({ ...monthlyOverheads, [monthKey]: getOverheadList(monthKey).map(item => item.id === id ? { ...item, [field]: ['estimate','actual'].includes(field) ? (value === '' ? '' : Number(value)) : value } : item) }); };
-      const handleDeleteOverheadItem = (monthKey, id) => { if(!window.confirm('ยืนยันลบรายการนี้?')) return; setMonthlyOverheads({ ...monthlyOverheads, [monthKey]: getOverheadList(monthKey).filter(item => item.id !== id) }); };
+      const handleUpdateOverheadItem = (monthKey, id, field, value) => {
+        const target = getOverheadList(monthKey).find(it => it.id === id);
+        const newVal = ['estimate','actual'].includes(field) ? (value === '' ? '' : Number(value)) : value;
+        setMonthlyOverheads({ ...monthlyOverheads, [monthKey]: getOverheadList(monthKey).map(item => item.id === id ? { ...item, [field]: newVal } : item) });
+        if (target) {
+          const fieldMap = { estimate: 'ยอดประเมิน', actual: 'ยอดจ่ายจริง', payMethod: 'วิธีชำระ', payDate: 'วันที่ชำระ' };
+          const unitStr = ['estimate','actual'].includes(field) ? 'บ.' : '';
+          scheduleInitialEditLog(`oh-${monthKey}-${id}`, `${target.name} (${monthKey})`, fieldMap[field] || field, target[field], newVal, unitStr, `แก้ค่าใช้จ่ายคงที่ (${fieldMap[field] || field})`);
+        }
+      };
+      const handleDeleteOverheadItem = (monthKey, id) => {
+        const target = getOverheadList(monthKey).find(it => it.id === id);
+        if(!window.confirm('ยืนยันลบรายการนี้?')) return;
+        setMonthlyOverheads({ ...monthlyOverheads, [monthKey]: getOverheadList(monthKey).filter(item => item.id !== id) });
+        if (target) addActivityLog('settings', 'ลบค่าใช้จ่ายคงที่', `เดือน ${monthKey} | ${target.name}`);
+      };
 
       const handleDeleteOldHistory = () => {
+        if (auth.role !== 'owner') return alert('เฉพาะแอดมินเท่านั้นที่สามารถลบประวัติเก่าได้');
         const selectEl = document.getElementById('deleteOldMonthsSelect'); const monthsCount = Number(selectEl?.value);
         if (!monthsCount) return alert('กรุณาเลือกจำนวนเดือนที่ต้องการลบ');
         const allDates = [...dailyHistory.map(h => h.endDate || h.date), ...receipts.map(r => r.date), ...dailySalesRecords.map(r => r.date), ...dailyExpenses.map(e => e.date)].filter(Boolean);
@@ -1985,30 +2201,39 @@
         Object.keys(monthlyOverheads).forEach(monthKey => { if (!monthsToDelete.includes(monthKey)) newMonthlyOverheads[monthKey] = monthlyOverheads[monthKey]; });
         
         setDailyHistory(newDailyHistory); setReceipts(newReceipts); setDailySalesRecords(newDailySalesRecords); setDailyExpenses(newDailyExpenses); setCashDeposits(newCashDeposits); setMonthlyOverheads(newMonthlyOverheads);
+        addActivityLog('settings', 'ลบประวัติเดือนเก่า', `ลบ ${monthsToDelete.length} เดือน (${monthsToDelete.join(', ')})`);
         if (selectEl) selectEl.value = ""; alert(`ลบประวัติสำเร็จ! คืนพื้นที่คลาวด์เรียบร้อยแล้ว`);
       };
 
       const handleHardReset = () => {
-        const pin = window.prompt("⚠️ ล้างข้อมูลทั้งหมด (เหมือนเริ่มใหม่)\nกรุณาใส่รหัสผ่านเจ้าของร้าน (1245) เพื่อยืนยัน:");
-        if (pin !== '1245') return alert('รหัสผ่านไม่ถูกต้อง ลบไม่สำเร็จ');
+        if (auth.role !== 'owner') return alert('เฉพาะแอดมินเท่านั้นที่สามารถล้างระบบใหม่ได้');
+        const pin = window.prompt("⚠️ ล้างข้อมูลทั้งหมด (เหมือนเริ่มใหม่)\nกรุณาใส่รหัสผ่านแอดมิน 4 หลักเพื่อยืนยัน:");
+        if (pin !== '6758') return alert('รหัสผ่านไม่ถูกต้อง ลบไม่สำเร็จ');
         if (window.confirm('🚨 ยืนยันการล้างข้อมูลทั้งหมดแน่ใจหรือไม่? ข้อมูลจะไม่สามารถกู้คืนได้')) {
-          setInventory([]); setDailyHistory([]); setReceipts([]); setCategoryOrder(['เนื้อสัตว์', 'อาหารทะเล', 'ผักสด', 'ของแห้ง', 'เครื่องปรุง', 'เครื่องดื่ม', 'อื่นๆ']); setVendors(['ตลาดสด', 'Makro', 'ร้านเจ๊หมวย (เนื้อสัตว์)']); setPendingPOs([]); setDailyExpenses([]); setMonthlyOverheads({}); alert('ล้างข้อมูลทั้งหมดเรียบร้อยแล้ว ระบบเหมือนใหม่!');
+          setInventory([]); setDailyHistory([]); setReceipts([]); setDailySalesRecords([]); setCashDeposits([]); setCategoryOrder(['เนื้อสัตว์', 'อาหารทะเล', 'ผักสด', 'ของแห้ง', 'เครื่องปรุง', 'เครื่องดื่ม', 'อื่นๆ']); setVendors(['ตลาดสด', 'Makro', 'ร้านเจ๊หมวย (เนื้อสัตว์)']); setPendingPOs([]); setDailyExpenses([]); setMonthlyOverheads({});
+          addActivityLog('settings', '🚨 ล้างระบบใหม่ทั้งหมด (Hard Reset)', `ล้างข้อมูลสาขา ${branches.find(b=>b.id===selectedBranch)?.name || selectedBranch}`);
+          alert('ล้างข้อมูลทั้งหมดเรียบร้อยแล้ว ระบบเหมือนใหม่!');
         }
       };
 
       const handleSoftReset = () => {
-        const pin = window.prompt("⚠️ ล้างยอดสต๊อกและประวัติ (เก็บชื่อวัตถุดิบไว้)\nกรุณาใส่รหัสผ่านเจ้าของร้าน (1245) เพื่อยืนยัน:");
-        if (pin !== '1245') return alert('รหัสผ่านไม่ถูกต้อง ลบไม่สำเร็จ');
+        if (auth.role !== 'owner') return alert('เฉพาะแอดมินเท่านั้นที่สามารถล้างสต๊อกได้');
+        const pin = window.prompt("⚠️ ล้างยอดสต๊อกและประวัติ (เก็บชื่อวัตถุดิบไว้)\nกรุณาใส่รหัสผ่านแอดมิน 4 หลักเพื่อยืนยัน:");
+        if (pin !== '6758') return alert('รหัสผ่านไม่ถูกต้อง ลบไม่สำเร็จ');
         if (window.confirm('🚨 ยืนยันเซ็ตยอดสต๊อกเป็น 0 และลบประวัติแน่ใจหรือไม่?')) {
-          setInventory(inventory.map(i => ({ ...i, currentStock: 0, initialStock: 0, lastPrice: 0 }))); setDailyHistory([]); setReceipts([]); setPendingPOs([]); setDailyExpenses([]); setMonthlyOverheads({}); alert('เซ็ตยอดสต๊อกเป็น 0 และลบประวัติเรียบร้อยแล้ว พร้อมเริ่มนับใหม่!');
+          setInventory(inventory.map(i => ({ ...i, currentStock: 0, initialStock: 0, lastPrice: 0 }))); setDailyHistory([]); setReceipts([]); setDailySalesRecords([]); setCashDeposits([]); setPendingPOs([]); setDailyExpenses([]); setMonthlyOverheads({});
+          addActivityLog('settings', '⚠️ ล้างสต๊อกเริ่ม 0 (Soft Reset)', `เซ็ตยอดสต๊อก ${inventory.length} รายการเป็น 0 และลบประวัติ`);
+          alert('เซ็ตยอดสต๊อกเป็น 0 และลบประวัติเรียบร้อยแล้ว พร้อมเริ่มนับใหม่!');
         }
       };
 
       // ปลดล็อกยอดขายของรอบนั้น (ไม่ revert สต๊อก) - สำหรับกรณีที่ต้องการแก้ยอดขายอย่างเดียว
       const revertSalesOnly = (recordId) => {
-        if (auth.role !== 'owner') return alert('เฉพาะเจ้าของร้านเท่านั้นที่สามารถแก้ยอดขายได้');
+        if (!isMgmtRole(auth.role)) return alert('เฉพาะแอดมิน ผู้จัดการ หรือรองผู้จัดการเท่านั้นที่สามารถแก้ยอดขายได้');
+        const targetRec = dailyHistory.find(h => h.id === recordId);
         if (!window.confirm('ยืนยันการปลดล็อกยอดขายรอบนี้? ยอดขายจะถูกลบออก (สต๊อกยังคงเดิม)')) return;
         setDailyHistory(prev => prev.map(h => h.id === recordId ? { ...h, sales: null } : h));
+        addActivityLog('sales', 'ปลดล็อกยอดขาย', `วันที่ ${targetRec?.endDate || targetRec?.date || '-'} (เดิม ${formatMoney(targetRec?.sales || 0)} บ.)`);
         alert('ปลดล็อกยอดขายเรียบร้อย สามารถระบุยอดขายใหม่ได้ในหน้าภาพรวม');
       };
 
@@ -2270,6 +2495,7 @@
           setDailySalesRecords(nextSalesList);
           const recalc = recalculateTimeline(inventory, dailyHistory, receipts, nextSalesList);
           setDailyHistory(recalc.dailyHistory);
+          addActivityLog('sales', 'ตั้งสถานะวันร้านปิด', `วันที่ ${date} (ยอดขาย 0 บ.)`);
           resetSalesRecordForm();
           return;
         }
@@ -2310,6 +2536,12 @@
         setDailySalesRecords(nextSalesList);
         const recalc = recalculateTimeline(inventory, dailyHistory, receipts, nextSalesList);
         setDailyHistory(recalc.dailyHistory);
+        const isEditingRound = !!(srEditRoundId && existingSameDay && !existingSameDay.closedDay);
+        addActivityLog(
+          'sales',
+          isEditingRound ? 'แก้ไขยอดขายรอบย่อย' : `บันทึกยอดขาย (รอบที่ ${nextRounds.length})`,
+          `วันที่ ${date} | รอบนี้ ${formatMoney(calcRoundSalesTotal(roundDraft))} บ. | รวมทั้งวัน ${formatMoney(getRecordDailySalesVal(updatedRecord))} บ.`
+        );
         resetSalesRecordForm();
       };
 
@@ -2336,6 +2568,7 @@
         setDailySalesRecords(nextSalesList);
         const recalc = recalculateTimeline(inventory, dailyHistory, receipts, nextSalesList);
         setDailyHistory(recalc.dailyHistory);
+        addActivityLog('sales', 'ลบรอบยอดขาย', `วันที่ ${dFmt} | รอบที่ ${targetRound.roundNo} (${formatMoney(calcRoundSalesTotal(targetRound))} บ.)`);
         if (srEditRoundId === roundId) resetSalesRecordForm();
       };
 
@@ -2346,6 +2579,7 @@
         setDailySalesRecords(nextSalesList);
         const recalc = recalculateTimeline(inventory, dailyHistory, receipts, nextSalesList);
         setDailyHistory(recalc.dailyHistory);
+        if (target) addActivityLog('sales', 'ลบยอดขายทั้งวัน', `วันที่ ${target.date} (${formatMoney(getRecordDailySalesVal(target))} บ.)`);
         if (srEditId === id) resetSalesRecordForm();
       };
 
@@ -2359,12 +2593,15 @@
           if (exists) return prev.map(d => formatDDMMYYYY(parseDDMMYYYY(d.date)) === dep.date ? { ...d, amount: d.amount + dep.amount, note: dep.note ? (d.note ? `${d.note}, ${dep.note}` : dep.note) : d.note } : d);
           return [...prev, dep].sort((a, b) => parseDDMMYYYY(b.date) - parseDDMMYYYY(a.date));
         });
+        addActivityLog('cash', 'บันทึกฝากเงินสด', `วันที่ ${formattedDepDate} | ${formatMoney(dep.amount)} บ.${dep.note ? ` (${dep.note})` : ''}`);
         setCashMgmtDepositAmt(''); setCashMgmtDepositNote('');
         alert(`บันทึกฝากเงิน ${formatMoney(dep.amount)} บาท เรียบร้อย`);
       };
       const deleteDeposit = (id) => {
+        const target = cashDeposits.find(d => d.id === id);
         if (!window.confirm('ยืนยันลบรายการฝากเงินนี้?')) return;
         setCashDeposits(prev => prev.filter(d => d.id !== id));
+        if (target) addActivityLog('cash', 'ลบรายการฝากเงินสด', `วันที่ ${target.date} | ${formatMoney(target.amount)} บ.`);
       };
 
 
@@ -2534,6 +2771,33 @@
                   })}
                   <div className="mt-4 border border-gray-400 p-2 text-right bg-gray-100"><span className="font-bold text-sm">ยอดรวมรับสินค้าทั้งวัน: {formatMoney(printData.bills.reduce((sum, bill) => sum + bill.total, 0))} บาท</span></div>
                 </div>
+              ) : printData.type === 'activity_logs' ? (
+                <div className="text-black">
+                  <h1 className="text-center font-bold text-lg mb-1">รายงานบันทึกการใช้งานระบบ (Activity Log)</h1>
+                  <p className="text-center text-[10px] mb-4 text-gray-600">วันที่พิมพ์: {formatDDMMYYYY(new Date())} | สาขา: {branches.find(b=>b.id===selectedBranch)?.name} | จำนวน {(printData.data || []).length} รายการ</p>
+                  <table className="w-full text-[10px] border-collapse">
+                    <thead>
+                      <tr className="bg-gray-200 border-b border-gray-400">
+                        <th className="p-1.5 text-left border border-gray-300 w-28">วันเวลา</th>
+                        <th className="p-1.5 text-left border border-gray-300 w-28">ผู้ใช้งาน</th>
+                        <th className="p-1.5 text-center border border-gray-300 w-20">หมวด</th>
+                        <th className="p-1.5 text-left border border-gray-300 w-36">การกระทำ</th>
+                        <th className="p-1.5 text-left border border-gray-300">รายละเอียด</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(printData.data || []).map((log, idx) => (
+                        <tr key={log.id || idx} className="border-b border-gray-200">
+                          <td className="p-1.5 border border-gray-300 whitespace-nowrap font-mono text-[9px]">{formatLogDateTime(log.ts)}</td>
+                          <td className="p-1.5 border border-gray-300 font-bold">{log.actor || ROLE_META[log.role]?.label || log.role}</td>
+                          <td className="p-1.5 border border-gray-300 text-center">{LOG_CAT_META[log.cat]?.label || log.cat}</td>
+                          <td className="p-1.5 border border-gray-300 font-bold">{log.action}</td>
+                          <td className="p-1.5 border border-gray-300">{log.detail || '-'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               ) : null}
             </div>
           </div>
@@ -2564,17 +2828,26 @@
           <div className="bg-white shadow-sm sticky top-0 z-30 border-b border-gray-200">
             <div className="p-4 flex justify-between items-center">
               <div>
-                <div className="flex items-center gap-2"><h1 className="text-xl font-bold text-gray-900 leading-tight">ระบบจัดการร้าน</h1><span className="bg-blue-100 text-blue-800 text-[10px] font-bold px-2 py-0.5 rounded border border-blue-200">{auth.name || 'เจ้าของร้าน'}</span></div>
+                <div className="flex items-center gap-2"><h1 className="text-xl font-bold text-gray-900 leading-tight">ระบบจัดการร้าน</h1><span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${ROLE_META[auth.role]?.badge || 'bg-blue-100 text-blue-800 border-blue-200'}`}>{ROLE_META[auth.role]?.icon} {auth.name || 'ผู้ดูแลระบบ'}</span></div>
                 <div className="mt-1.5 flex items-center gap-2 flex-wrap"><select value={selectedBranch} onChange={(e) => setSelectedBranch(e.target.value)} className={`text-[11px] font-bold px-2 py-1 rounded border shadow-sm outline-none cursor-pointer ${selectedBranch === 'demo' ? 'bg-orange-100 text-orange-800 border-orange-300' : 'bg-gray-100 text-gray-800 border-gray-300'}`}>{branches.map(b => <option key={b.id} value={b.id}>📍 {b.name}</option>)}</select>{selectedBranch === 'demo' && (<><span className="text-[9px] text-orange-600 font-bold hidden sm:inline">*โหมดทดลองใช้งาน (แยกอิสระจากครัวแสนสุข)</span><button onClick={() => { if(window.confirm('รีเซ็ตข้อมูลเดโมกลับเป็นค่าเริ่มต้น (ข้อมูลจำลอง 10 วันล่าสุด) ใช่หรือไม่?')) { injectDemoData(); alert('✅ รีเซ็ตข้อมูลเดโมเรียบร้อยแล้ว'); } }} className="text-[10px] bg-orange-50 hover:bg-orange-200 text-orange-800 font-bold px-2 py-0.5 rounded border border-orange-300 transition-colors">🔄 รีเซ็ตข้อมูลเดโม</button></>)}</div>
               </div>
-              <div className="flex flex-col items-end space-y-1"><button onClick={handleLogout} className="text-red-500 text-xs font-bold bg-red-50 px-2 py-1 rounded border border-red-100 hover:bg-red-100 transition-colors">ออกระบบ</button>{!isDataLoaded && <span className="text-[10px] text-orange-500 font-bold animate-pulse">กำลังซิงค์...</span>}{isDataLoaded && !isSyncActive && <span className="text-[10px] text-red-500 font-bold bg-red-100 px-2 py-0.5 rounded">⚠️ ออฟไลน์</span>}</div>
+              <div className="flex flex-col items-end space-y-1">
+                <div className="flex items-center gap-1.5">
+                  {isMgmtRole(auth.role) && (
+                    <button onClick={() => { setActiveTab('history'); setHistoryMode('logs'); }} className={`text-xs font-bold px-2 py-1 rounded border transition-colors ${activeTab === 'history' && historyMode === 'logs' ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'}`} title="เปิดดูบันทึกการใช้งานย้อนหลัง">📋 Log</button>
+                  )}
+                  <button onClick={handleLogout} className="text-red-500 text-xs font-bold bg-red-50 px-2 py-1 rounded border border-red-100 hover:bg-red-100 transition-colors">ออกระบบ</button>
+                </div>
+                {!isDataLoaded && <span className="text-[10px] text-orange-500 font-bold animate-pulse">กำลังซิงค์...</span>}
+                {isDataLoaded && !isSyncActive && <span className="text-[10px] text-red-500 font-bold bg-red-100 px-2 py-0.5 rounded">⚠️ ออฟไลน์</span>}
+              </div>
             </div>
             <div className="flex overflow-x-auto hide-scrollbar border-t border-gray-100 bg-gray-50">
-              {(auth.role === 'owner' || auth.role === 'manager') && <button onClick={() => setActiveTab('dashboard')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 ${activeTab === 'dashboard' ? 'border-blue-600 text-blue-600 bg-blue-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>ภาพรวม</button>}
+              {isMgmtRole(auth.role) && <button onClick={() => setActiveTab('dashboard')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 ${activeTab === 'dashboard' ? 'border-blue-600 text-blue-600 bg-blue-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>ภาพรวม</button>}
               {auth.role !== 'staff' && (<><button onClick={() => setActiveTab('purchase')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 ${activeTab === 'purchase' ? 'border-blue-600 text-blue-600 bg-blue-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>สั่งของ</button><button onClick={() => setActiveTab('recordPurchase')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 ${activeTab === 'recordPurchase' ? 'border-blue-600 text-blue-600 bg-blue-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>รับของ</button><button onClick={() => setActiveTab('manageItems')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 ${activeTab === 'manageItems' ? 'border-blue-600 text-blue-600 bg-blue-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>จัดเรียง</button><button onClick={() => setActiveTab('settings')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 ${activeTab === 'settings' ? 'border-blue-600 text-blue-600 bg-blue-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>ตั้งค่า</button></>)}
               <button onClick={() => setActiveTab('dailyCount')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 ${activeTab === 'dailyCount' ? 'border-red-600 text-red-600 bg-red-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>เช็คสต๊อก</button>
               {auth.role !== 'staff' && <button onClick={() => setActiveTab('history')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 ${activeTab === 'history' ? 'border-blue-600 text-blue-600 bg-blue-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>ประวัติ</button>}
-              {(auth.role === 'owner' || auth.role === 'manager') && <button onClick={() => setActiveTab('cashMgmt')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 relative ${activeTab === 'cashMgmt' ? 'border-green-600 text-green-600 bg-green-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>💵 เงินสด</button>}
+              {isMgmtRole(auth.role) && <button onClick={() => setActiveTab('cashMgmt')} className={`shrink-0 px-4 py-3 text-[13px] font-bold border-b-2 relative ${activeTab === 'cashMgmt' ? 'border-green-600 text-green-600 bg-green-50/50' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}>💵 เงินสด</button>}
             </div>
           </div>
 
@@ -2940,7 +3213,7 @@
                                 <span className="text-orange-600 font-bold">{formatMoney(e.amount)} บ.</span>
                                 <span className="text-[9px] text-gray-500 bg-white px-1 rounded border shadow-sm">{e.payMethod || 'เงินสด'}</span>
                                 <button onClick={(ev) => { ev.stopPropagation(); setExpenseInput({ id: e.id, name: e.name, amount: e.amount, payMethod: e.payMethod || 'เงินสด' }); const dp = parseDDMMYYYY(e.date); setCountDate(`${dp.getFullYear()}-${String(dp.getMonth()+1).padStart(2,'0')}-${String(dp.getDate()).padStart(2,'0')}`); }} className="text-[10px] text-blue-600 hover:text-blue-800 bg-white border rounded px-1.5 py-0.5 shadow-sm ml-1">✏️ แก้ไข</button>
-                                <button onClick={(ev) => { ev.stopPropagation(); if(window.confirm(`ยืนยันการลบ "${e.name}" ยอด ${e.amount} บาท?`)) setDailyExpenses(dailyExpenses.filter(x=>x.id!==e.id)); }} className="text-[10px] text-red-600 hover:text-red-800 bg-white border rounded px-1.5 py-0.5 shadow-sm">🗑️ ลบ</button>
+                                <button onClick={(ev) => { ev.stopPropagation(); if(window.confirm(`ยืนยันการลบ "${e.name}" ยอด ${e.amount} บาท?`)) handleDeleteExpense(e.id); }} className="text-[10px] text-red-600 hover:text-red-800 bg-white border rounded px-1.5 py-0.5 shadow-sm">🗑️ ลบ</button>
                               </div>
                             ))}
                           </div>
@@ -2949,7 +3222,7 @@
                     })()}
                   </div>
 
-                  {auth.role === 'owner' && (
+                  {isMgmtRole(auth.role) && (
                     <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-col relative overflow-hidden">
                       <div className="absolute top-0 right-0 w-32 h-32 bg-purple-50 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
                       <div className="flex justify-between items-center mb-4 border-b border-gray-100 pb-2 relative z-10"><h2 className="font-bold text-gray-700 flex items-center text-lg"><span className="w-2 h-6 bg-purple-500 rounded-full mr-2"></span>สรุปรายเดือน (P&L)</h2>{Object.keys(dynamicMonthlyStats).length > 0 ? (<select value={selectedMonth} onChange={(e) => setSelectedMonth(e.target.value)} className="p-1.5 text-xs font-bold bg-white border border-gray-300 rounded-lg text-purple-700 outline-none shadow-sm cursor-pointer">{Object.keys(dynamicMonthlyStats).sort().reverse().map(key => (<option key={key} value={key}>{dynamicMonthlyStats[key].label}</option>))}</select>) : <span className="text-[10px] text-gray-400">ยังไม่มีข้อมูล</span>}</div>
@@ -2992,7 +3265,7 @@
                   )}
                 </div>
 
-                {auth.role === 'owner' && (
+                {isMgmtRole(auth.role) && (
                   <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
                     <div className="bg-gray-800 px-4 py-3 flex justify-between items-center">
                       <h3 className="font-bold text-white text-sm">เจาะลึกกำไรสุทธิ 10 รอบล่าสุด</h3>
@@ -3097,7 +3370,7 @@
                                         >
                                           ✏️ แก้ไขผลเช็คสต๊อกรอบนี้ ({item.endDate})
                                         </button>
-                                        {auth.role === 'owner' && (
+                                        {isMgmtRole(auth.role) && (
                                           <button
                                             onClick={(e) => { e.stopPropagation(); deleteHistoryRecord(item.id); }}
                                             className="text-[10px] bg-red-50 hover:bg-red-100 text-red-600 font-bold px-2.5 py-1 rounded-lg border border-red-200 transition-colors"
@@ -3161,7 +3434,7 @@
                 {auth.role === 'owner' && (
                   <div className="bg-white p-4 rounded-xl shadow-sm border border-blue-200 flex flex-col">
                     <div className="flex justify-between items-start mb-3 border-b border-blue-100 pb-3">
-                      <h2 className="font-bold text-blue-800 text-lg flex items-center"><span className="text-xl mr-2">💾</span> สถานะพื้นที่คลาวด์</h2>
+                      <h2 className="font-bold text-blue-800 text-lg flex items-center flex-wrap gap-1.5"><span className="text-xl mr-1">💾</span> สถานะพื้นที่คลาวด์ <span className="text-[10px] bg-purple-100 text-purple-800 px-2 py-0.5 rounded-full border border-purple-200">👑 เฉพาะแอดมิน</span></h2>
                       <div className="flex gap-2">
                         {selectedBranch === 'demo' ? (
                           <button onClick={() => { if(window.confirm("รีเซ็ตข้อมูล Demo ทั้งหมดและสร้างข้อมูลจำลองใหม่ 10 วันย้อนหลัง?")) injectDemoData(); }} className="bg-orange-50 hover:bg-orange-100 text-orange-700 px-3 py-1.5 rounded-lg text-xs font-bold border border-orange-200 shadow-sm transition-colors flex items-center"><span className="mr-1">🔄</span> Reset Demo Data</button>
@@ -3212,7 +3485,7 @@
                               const totalValue = (Number(item.initialStock) || 0) * (Number(item.initialStockPrice) || 0);
                               const createdAtDate = item.createdAt ? new Date(item.createdAt) : new Date();
                               const daysSinceCreation = Math.floor((new Date() - createdAtDate) / (1000 * 60 * 60 * 24));
-                              const isEditable = auth.role === 'owner' || daysSinceCreation <= 15 || dailyHistory.length === 0;
+                              const isEditable = isMgmtRole(auth.role) || daysSinceCreation <= 15 || dailyHistory.length === 0;
 
                               return (
                                 <div key={item.id} className={`pt-2 first:pt-0 flex flex-col sm:flex-row sm:items-center justify-between text-xs gap-1 ${!isEditable ? 'opacity-70' : ''}`}>
@@ -3220,13 +3493,13 @@
                                     {getItemName(item)} {item.vendor ? <span className="text-[10px] text-blue-600 font-medium ml-1">({item.vendor})</span> : ''}
                                     {!isEditable ? (
                                       <span className="ml-2 text-[9px] bg-gray-200 text-gray-500 px-1.5 py-0.5 rounded shadow-inner">🔒 เกิน 15 วัน</span>
-                                    ) : (auth.role === 'owner' && daysSinceCreation > 15) ? (
-                                      <span className="ml-2 text-[9px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded" title="ปลดล็อกสิทธิ์เจ้าของร้านให้แก้ไขยอดยกมาได้">🔓 สิทธิ์เจ้าของร้าน</span>
+                                    ) : (isMgmtRole(auth.role) && daysSinceCreation > 15) ? (
+                                      <span className="ml-2 text-[9px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded" title="ปลดล็อกสิทธิ์ผู้ดูแลให้แก้ไขยอดยกมาได้">🔓 สิทธิ์ผู้ดูแล</span>
                                     ) : null}
                                   </div>
                                   <div className="flex flex-wrap items-center gap-3 bg-gray-50 p-1.5 rounded border border-gray-200">
-                                    <div className="flex items-center gap-1"><span>ปริมาณ:</span><input type="number" disabled={!isEditable} value={item.initialStock === '' ? '' : item.initialStock} onChange={(e) => { const val = e.target.value === '' ? '' : Number(e.target.value); const nextInv = inventory.map(i => i.id === item.id ? {...i, initialStock: val} : i); const recalc = recalculateTimeline(nextInv, dailyHistory, receipts, dailySalesRecords, { forceInitialFromSettings: true, editedInitialItemId: item.id }); setInventory(recalc.inventory); setDailyHistory(recalc.dailyHistory); }} className="w-16 p-1 border border-blue-300 rounded text-center font-bold text-sm text-blue-700 focus:border-blue-600 outline-none bg-white disabled:bg-gray-100 disabled:border-gray-200" placeholder="0" /><span className="font-bold text-blue-700">{item.initialStockType === 'base' ? item.unit : (item.purchaseUnit || item.unit)}</span></div>
-                                    <div className="flex items-center gap-1"><span>ราคา/หน่วย:</span><input type="number" disabled={!isEditable} value={item.initialStockPrice === '' || item.initialStockPrice === undefined ? (item.lastPrice || '') : item.initialStockPrice} onChange={(e) => { const pVal = e.target.value === '' ? '' : Number(e.target.value); const nextInv = inventory.map(i => i.id === item.id ? {...i, initialStockPrice: pVal, lastPrice: i.lastPrice > 0 ? i.lastPrice : (pVal || 0)} : i); const recalc = recalculateTimeline(nextInv, dailyHistory, receipts, dailySalesRecords, { forceInitialFromSettings: true }); setInventory(recalc.inventory); setDailyHistory(recalc.dailyHistory); }} className="w-16 p-1 border border-gray-300 rounded text-center font-bold text-xs text-gray-700 focus:border-blue-500 outline-none bg-white disabled:bg-gray-100" placeholder="0" /><span>บ.</span></div>
+                                    <div className="flex items-center gap-1"><span>ปริมาณ:</span><input type="number" disabled={!isEditable} value={item.initialStock === '' ? '' : item.initialStock} onChange={(e) => { const val = e.target.value === '' ? '' : Number(e.target.value); const uLabel = item.initialStockType === 'base' ? item.unit : (item.purchaseUnit || item.unit); scheduleInitialEditLog(item.id, getItemName(item), 'ปริมาณ', item.initialStock, val, uLabel); const nextInv = inventory.map(i => i.id === item.id ? {...i, initialStock: val} : i); const recalc = recalculateTimeline(nextInv, dailyHistory, receipts, dailySalesRecords, { forceInitialFromSettings: true, editedInitialItemId: item.id }); setInventory(recalc.inventory); setDailyHistory(recalc.dailyHistory); }} className="w-16 p-1 border border-blue-300 rounded text-center font-bold text-sm text-blue-700 focus:border-blue-600 outline-none bg-white disabled:bg-gray-100 disabled:border-gray-200" placeholder="0" /><span className="font-bold text-blue-700">{item.initialStockType === 'base' ? item.unit : (item.purchaseUnit || item.unit)}</span></div>
+                                    <div className="flex items-center gap-1"><span>ราคา/หน่วย:</span><input type="number" disabled={!isEditable} value={item.initialStockPrice === '' || item.initialStockPrice === undefined ? (item.lastPrice || '') : item.initialStockPrice} onChange={(e) => { const pVal = e.target.value === '' ? '' : Number(e.target.value); const oldP = item.initialStockPrice === '' || item.initialStockPrice === undefined ? (item.lastPrice || 0) : item.initialStockPrice; scheduleInitialEditLog(item.id, getItemName(item), 'ราคา', oldP, pVal, 'บ.'); const nextInv = inventory.map(i => i.id === item.id ? {...i, initialStockPrice: pVal, lastPrice: i.lastPrice > 0 ? i.lastPrice : (pVal || 0)} : i); const recalc = recalculateTimeline(nextInv, dailyHistory, receipts, dailySalesRecords, { forceInitialFromSettings: true }); setInventory(recalc.inventory); setDailyHistory(recalc.dailyHistory); }} className="w-16 p-1 border border-gray-300 rounded text-center font-bold text-xs text-gray-700 focus:border-blue-500 outline-none bg-white disabled:bg-gray-100" placeholder="0" /><span>บ.</span></div>
                                     <div className="bg-green-50 text-green-800 px-1.5 rounded border border-green-200 font-bold whitespace-nowrap">มูลค่า: {formatMoney((Number(item.initialStock) || 0) * (Number(item.initialStockPrice || item.lastPrice) || 0))} บ.</div>
                                     {isEditable && (<button onClick={() => { if (item.currentStock > 0 && item.currentStock !== item.initialStock) { alert("❌ ไม่สามารถลบได้เนื่องจากวัตถุดิบนี้มีสต๊อกปัจจุบันเคลื่อนไหวแล้ว"); } else { handleDeleteItem(item.id); } }} className="text-[10px] bg-red-50 text-red-600 border border-red-200 px-2 py-1 rounded font-bold hover:bg-red-100 transition-colors ml-auto sm:ml-0">ลบ</button>)}
                                   </div>
@@ -3241,7 +3514,7 @@
                   </div>
                 </div>
 
-                {auth.role === 'owner' && (
+                {isMgmtRole(auth.role) && (
                   <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-col">
                     <h2 className="font-bold text-gray-800 text-lg flex items-center mb-3"><span className="text-xl mr-2">🏢</span> จัดการค่าใช้จ่ายคงที่ (Overhead Costs)</h2>
                     <p className="text-[11px] text-gray-500 mb-4 leading-relaxed bg-gray-50 p-2.5 rounded-lg border border-gray-200">* ระบบจะนำยอดค่าใช้จ่ายรายเดือนไป <b>หารเฉลี่ยตามจำนวนวันในเดือนนั้นๆ</b> เพื่อหักเป็นต้นทุนแฝงรายวัน หากบิลจริงยังไม่มา สามารถใส่ "ยอดประเมิน" ไว้ก่อนได้</p>
@@ -3304,7 +3577,7 @@
                                       <span className={`font-bold text-sm truncate ${item.isActive === false ? 'text-gray-500' : 'text-gray-900'}`}>{item.code && <span className="mr-1.5 text-[10px] font-black px-1.5 py-0.5 rounded bg-gray-800 text-white align-middle">{item.code}</span>}{getItemName(item)}{item.costTag === 'recipe' && <span className="ml-1.5 text-[9px] font-bold px-1 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 align-middle">🍳 สูตร</span>}{item.priceSource && item.priceSource !== 'bill' && <span className="ml-1 text-[9px] font-bold px-1 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 align-middle">{item.priceSource === 'custom' ? 'ราคาตั้งเอง' : 'ราคาตลาด (ยังไม่มีบิล)'}</span>}</span>
                                       <div className="flex gap-1 shrink-0"><button onClick={() => openEditItem(item, 'manage')} className="text-[10px] bg-blue-50 text-blue-600 px-2 py-1 rounded border border-blue-200 hover:bg-blue-100 font-bold">ตั้งค่า</button><button onClick={() => handleDeleteItem(item.id)} className="text-[10px] bg-red-50 text-red-600 px-2 py-1 rounded border border-red-200 hover:bg-red-100 font-bold">ลบ</button></div>
                                     </div>
-                                    <div className="text-[10px] text-gray-500 pl-1 flex items-center gap-3 flex-wrap"><span>หมวด: <select value={item.category} onChange={(e) => { const newCat = e.target.value; setInventory(inventory.map(i => i.id === item.id ? { ...i, category: newCat } : i)); if (selectedBranch === CATALOG_BRANCH && item.catalogId) pushCatalog(item.catalogId, { category: newCat }); }} className="ml-1 bg-transparent border-b outline-none font-bold text-blue-600">{categoryOrder.map(c => <option key={c} value={c}>{c}</option>)}</select></span>{item.vendor && <span className="text-gray-500">ร้านประจำ: <strong className="text-gray-700">{item.vendor}</strong></span>}<span>ราคา: <strong className="text-gray-700">{formatNumber(item.lastPrice)} บ./{item.purchaseUnit || item.unit}</strong></span></div>
+                                    <div className="text-[10px] text-gray-500 pl-1 flex items-center gap-3 flex-wrap"><span>หมวด: <select value={item.category} onChange={(e) => { const newCat = e.target.value; if (newCat === item.category) return; setInventory(inventory.map(i => i.id === item.id ? { ...i, category: newCat } : i)); if (selectedBranch === CATALOG_BRANCH && item.catalogId) pushCatalog(item.catalogId, { category: newCat }); addActivityLog('item', 'เปลี่ยนหมวดหมู่วัตถุดิบ', `${getItemName(item)}: ${item.category} → ${newCat}`); }} className="ml-1 bg-transparent border-b outline-none font-bold text-blue-600">{categoryOrder.map(c => <option key={c} value={c}>{c}</option>)}</select></span>{item.vendor && <span className="text-gray-500">ร้านประจำ: <strong className="text-gray-700">{item.vendor}</strong></span>}<span>ราคา: <strong className="text-gray-700">{formatNumber(item.lastPrice)} บ./{item.purchaseUnit || item.unit}</strong></span></div>
                                   </div>
                                 </div>
                               ))}
@@ -4117,6 +4390,7 @@
                   <button onClick={() => setHistoryMode('price')} className={`shrink-0 px-3.5 py-2 text-[11px] sm:text-xs font-bold rounded-md transition-colors ${historyMode === 'price' ? 'bg-white shadow text-blue-700' : 'text-gray-500 hover:text-gray-700'}`}>📈 ประวัติราคา</button>
                   <button onClick={() => setHistoryMode('stockQty')} className={`shrink-0 px-3.5 py-2 text-[11px] sm:text-xs font-bold rounded-md transition-colors ${historyMode === 'stockQty' ? 'bg-white shadow text-blue-700' : 'text-gray-500 hover:text-gray-700'}`}>📦 จำนวนสต๊อก</button>
                   <button onClick={() => setHistoryMode('stockValue')} className={`shrink-0 px-3.5 py-2 text-[11px] sm:text-xs font-bold rounded-md transition-colors ${historyMode === 'stockValue' ? 'bg-white shadow text-blue-700' : 'text-gray-500 hover:text-gray-700'}`}>💰 มูลค่า(FIFO)</button>
+                  <button onClick={() => setHistoryMode('logs')} className={`shrink-0 px-3.5 py-2 text-[11px] sm:text-xs font-bold rounded-md transition-colors flex items-center gap-1 ${historyMode === 'logs' ? 'bg-white shadow text-indigo-700' : 'text-gray-500 hover:text-gray-700'}`}>📋 บันทึก Log <span className={`text-[9px] px-1.5 py-0.2 rounded-full ${historyMode === 'logs' ? 'bg-indigo-100 text-indigo-700' : 'bg-gray-300 text-gray-600'}`}>{activityLogs.length}</span></button>
                 </div>
 
                 {historyMode === 'daily' && (
@@ -4146,12 +4420,19 @@
                                 <tr>
                                   <td colSpan="5" className="p-0 bg-gray-100/80 border-b-2 border-gray-300 animate-in slide-in-from-top-1">
                                     <div className="p-2 sm:p-3 border-l-4 border-blue-500 overflow-x-auto">
-                                      {(auth.role === 'owner' || auth.role === 'manager') && (
-                                        <div className="mb-3 flex flex-wrap justify-end gap-2">
-                                          <button onClick={() => revertPendingSubmission(day.id)} className="text-[10px] bg-white border border-blue-300 text-blue-700 px-3 py-1.5 rounded font-bold shadow-sm hover:bg-blue-50 transition-colors flex items-center">✏️ แก้ไขสต๊อกรอบนี้ ({day.endDate || day.date})</button>
-                                          {auth.role === 'owner' && (
+                                      {isMgmtRole(auth.role) && (
+                                        <div className="mb-3 flex flex-wrap justify-between items-center gap-2">
+                                          <div>
+                                            {day.checkedBy && (
+                                              <span className="text-[10px] bg-white border border-gray-200 text-gray-700 px-2.5 py-1 rounded font-bold shadow-sm inline-flex items-center gap-1">
+                                                👤 ผู้ตรวจนับ: {day.checkedBy}{day.checkedAt ? <span className="font-normal text-gray-500">({formatLogDateTime(day.checkedAt)})</span> : null}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="flex flex-wrap justify-end gap-2">
+                                            <button onClick={() => revertPendingSubmission(day.id)} className="text-[10px] bg-white border border-blue-300 text-blue-700 px-3 py-1.5 rounded font-bold shadow-sm hover:bg-blue-50 transition-colors flex items-center">✏️ แก้ไขสต๊อกรอบนี้ ({day.endDate || day.date})</button>
                                             <button onClick={() => deleteHistoryRecord(day.id)} className="text-[10px] bg-white border border-red-300 text-red-600 px-3 py-1.5 rounded font-bold shadow-sm hover:bg-red-50 transition-colors flex items-center">🗑️ ลบผลเช็คสต๊อกรอบนี้</button>
-                                          )}
+                                          </div>
                                         </div>
                                       )}
                                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -4479,13 +4760,176 @@
                     </div>
                   </div>
                 )}
+
+                {historyMode === 'logs' && (() => {
+                  const nowTs = Date.now();
+                  const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
+                  const rangeCutoffs = {
+                    today: startOfToday.getTime(),
+                    '7d': nowTs - 7 * 86400000,
+                    '30d': nowTs - 30 * 86400000,
+                    all: 0
+                  };
+                  const cutoffTs = rangeCutoffs[logRangeFilter] ?? 0;
+                  const logsInRange = activityLogs.filter(l => (l.ts || 0) >= cutoffTs);
+                  const roleCounts = {
+                    all: logsInRange.length,
+                    owner: logsInRange.filter(l => l.role === 'owner').length,
+                    manager: logsInRange.filter(l => l.role === 'manager').length,
+                    deputy: logsInRange.filter(l => l.role === 'deputy').length,
+                    staff: logsInRange.filter(l => l.role === 'staff').length
+                  };
+                  const q = logSearch.trim().toLowerCase();
+                  const filteredLogs = logsInRange.filter(l => {
+                    if (logRoleFilter !== 'all' && l.role !== logRoleFilter) return false;
+                    if (logCatFilter !== 'all' && l.cat !== logCatFilter) return false;
+                    if (q) {
+                      const hay = `${l.actor || ''} ${l.action || ''} ${l.detail || ''} ${ROLE_META[l.role]?.label || ''} ${LOG_CAT_META[l.cat]?.label || ''}`.toLowerCase();
+                      if (!hay.includes(q)) return false;
+                    }
+                    return true;
+                  });
+                  const displayedLogs = filteredLogs.slice(0, logVisibleLimit);
+
+                  return (
+                    <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 space-y-3 animate-in fade-in">
+                      <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-2 border-b border-gray-100 pb-3">
+                        <div>
+                          <h2 className="font-bold text-gray-800 text-base flex items-center gap-2">
+                            <span>📋 บันทึกการใช้งานระบบ (Activity Log)</span>
+                          </h2>
+                          <p className="text-[10px] text-gray-500 mt-0.5">
+                            ติดตามย้อนหลังว่าใครทำอะไรเมื่อไหร่ • เก็บสูงสุด {MAX_ACTIVITY_LOGS} รายการล่าสุด (ปัจจุบันมี {activityLogs.length} รายการ)
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button onClick={() => exportActivityLogsCSV(filteredLogs)} disabled={filteredLogs.length === 0} className="text-[10px] bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-2.5 py-1.5 rounded-lg font-bold shadow-sm transition-colors disabled:opacity-40">📥 Export CSV</button>
+                          <button onClick={() => triggerPrint({ type: 'activity_logs', data: filteredLogs })} disabled={filteredLogs.length === 0} className="text-[10px] bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1.5 rounded-lg font-bold shadow-sm transition-colors disabled:opacity-40">🖨️ พิมพ์ Log</button>
+                          {auth.role === 'owner' && (
+                            <button onClick={handlePruneOldLogs} className="text-[10px] bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-2.5 py-1.5 rounded-lg font-bold shadow-sm transition-colors">🗑️ ล้าง Log เก่า (&gt;30 วัน)</button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Role filter pills */}
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          { key: 'all', label: 'ทั้งหมด', icon: '👥', activeCls: 'bg-gray-800 text-white border-gray-800' },
+                          { key: 'owner', label: 'แอดมิน', icon: '👑', activeCls: 'bg-purple-600 text-white border-purple-600' },
+                          { key: 'manager', label: 'ผู้จัดการ', icon: '👔', activeCls: 'bg-blue-600 text-white border-blue-600' },
+                          { key: 'deputy', label: 'รองผู้จัดการ', icon: '🛡️', activeCls: 'bg-teal-600 text-white border-teal-600' },
+                          { key: 'staff', label: 'พนักงาน', icon: '👤', activeCls: 'bg-slate-600 text-white border-slate-600' }
+                        ].map(r => (
+                          <button
+                            key={r.key}
+                            onClick={() => { setLogRoleFilter(r.key); setLogVisibleLimit(50); }}
+                            className={`text-[11px] font-bold px-2.5 py-1 rounded-full border transition-all flex items-center gap-1 ${logRoleFilter === r.key ? `${r.activeCls} shadow-sm` : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'}`}
+                          >
+                            <span>{r.icon}</span>
+                            <span>{r.label}</span>
+                            <span className={`text-[9px] px-1.5 rounded-full ${logRoleFilter === r.key ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'}`}>{roleCounts[r.key]}</span>
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Search, Category & Time range controls */}
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 bg-gray-50 p-2.5 rounded-xl border border-gray-200">
+                        <div className="sm:col-span-6 relative">
+                          <input
+                            type="text"
+                            value={logSearch}
+                            onChange={(e) => { setLogSearch(e.target.value); setLogVisibleLimit(50); }}
+                            placeholder="🔍 ค้นหาชื่อรายการ, ผู้ใช้, รายละเอียด, วันที่..."
+                            className="w-full p-2 pr-7 bg-white border border-gray-300 rounded-lg text-xs outline-none focus:border-indigo-500"
+                          />
+                          {logSearch && (
+                            <button onClick={() => setLogSearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 text-xs font-bold">✕</button>
+                          )}
+                        </div>
+                        <div className="sm:col-span-3">
+                          <select value={logCatFilter} onChange={(e) => { setLogCatFilter(e.target.value); setLogVisibleLimit(50); }} className="w-full p-2 bg-white border border-gray-300 rounded-lg text-xs font-bold text-gray-700 outline-none focus:border-indigo-500">
+                            <option value="all">📂 ทุกหมวดกิจกรรม</option>
+                            {Object.entries(LOG_CAT_META).map(([k, v]) => (
+                              <option key={k} value={k}>{v.icon} {v.label}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="sm:col-span-3">
+                          <select value={logRangeFilter} onChange={(e) => { setLogRangeFilter(e.target.value); setLogVisibleLimit(50); }} className="w-full p-2 bg-white border border-gray-300 rounded-lg text-xs font-bold text-gray-700 outline-none focus:border-indigo-500">
+                            <option value="today">📅 เฉพาะวันนี้</option>
+                            <option value="7d">📅 7 วันล่าสุด</option>
+                            <option value="30d">📅 30 วันล่าสุด</option>
+                            <option value="all">📅 ทั้งหมด</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex justify-between items-center text-[11px] text-gray-500 px-1">
+                        <span>พบ <strong className="text-indigo-700">{filteredLogs.length}</strong> รายการ</span>
+                        {(logRoleFilter !== 'all' || logCatFilter !== 'all' || logRangeFilter !== '30d' || logSearch) && (
+                          <button onClick={() => { setLogRoleFilter('all'); setLogCatFilter('all'); setLogRangeFilter('30d'); setLogSearch(''); setLogVisibleLimit(50); }} className="text-[10px] text-indigo-600 hover:underline font-bold">ล้างตัวกรอง</button>
+                        )}
+                      </div>
+
+                      {/* Log Timeline List */}
+                      {displayedLogs.length === 0 ? (
+                        <div className="text-center py-10 bg-gray-50 rounded-xl border border-dashed border-gray-300 text-gray-400">
+                          <div className="text-2xl mb-1">📋</div>
+                          <p className="text-xs font-bold">ยังไม่มีบันทึกกิจกรรมที่ตรงกับเงื่อนไข</p>
+                          <p className="text-[10px] mt-0.5">เมื่อมีการเข้าสู่ระบบ เช็คสต๊อก รับบิล สั่งของ บันทึกยอดขาย หรือแก้ไขข้อมูล ระบบจะบันทึกให้อัตโนมัติ</p>
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-gray-100 border border-gray-200 rounded-xl overflow-hidden bg-white">
+                          {displayedLogs.map((log, idx) => {
+                            const rMeta = ROLE_META[log.role] || { label: log.role, icon: '👤', badge: 'bg-gray-100 text-gray-700 border-gray-300' };
+                            const cMeta = LOG_CAT_META[log.cat] || { label: log.cat, icon: '⚙️', badge: 'bg-gray-50 text-gray-700 border-gray-200' };
+                            const isDanger = /ลบ|ล้าง|Hard Reset|Soft Reset|ปลดล็อก/.test(log.action || '');
+                            return (
+                              <div key={log.id || idx} className={`p-2.5 sm:p-3 flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-3 hover:bg-indigo-50/30 transition-colors ${isDanger ? 'bg-red-50/25' : ''}`}>
+                                <div className="flex items-center justify-between sm:flex-col sm:items-start sm:w-36 shrink-0 gap-1">
+                                  <span className="font-mono text-[10px] font-bold text-gray-700">{formatLogDateTime(log.ts)}</span>
+                                  <span className="text-[9px] text-gray-400">{formatRelativeTime(log.ts)}</span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 sm:w-52 shrink-0">
+                                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border inline-flex items-center gap-1 ${rMeta.badge}`}>
+                                    <span>{rMeta.icon}</span>
+                                    <span>{log.actor || rMeta.label}</span>
+                                  </span>
+                                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border inline-flex items-center gap-0.5 ${cMeta.badge}`}>
+                                    <span>{cMeta.icon}</span>
+                                    <span>{cMeta.label}</span>
+                                  </span>
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                  <div className={`text-xs font-bold leading-snug ${isDanger ? 'text-red-700' : 'text-gray-900'}`}>{log.action}</div>
+                                  {log.detail && <div className="text-[11px] text-gray-600 mt-0.5 break-words leading-relaxed">{log.detail}</div>}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {filteredLogs.length > logVisibleLimit && (
+                        <div className="text-center pt-1">
+                          <button
+                            onClick={() => setLogVisibleLimit(prev => prev + 50)}
+                            className="text-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold px-4 py-2 rounded-lg border border-indigo-200 transition-colors"
+                          >
+                            ดูเพิ่มเติมอีก 50 รายการ (เหลือ {filteredLogs.length - logVisibleLimit} รายการ)
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>
 
           {/* ===== TAB: หน้าจัดการเงินสด ===== */}
-          {activeTab === 'cashMgmt' && (auth.role === 'owner' || auth.role === 'manager') && (
-            <div className="space-y-4 animate-in fade-in">
+          {activeTab === 'cashMgmt' && isMgmtRole(auth.role) && (
+            <div className="p-3 max-w-5xl mx-auto space-y-4 animate-in fade-in">
               {/* Header Summary */}
               <div className="bg-gradient-to-r from-green-600 to-emerald-600 rounded-xl p-4 text-white shadow-lg">
                 <div className="flex justify-between items-start">
